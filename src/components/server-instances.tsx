@@ -5,6 +5,7 @@ import {Button} from './ui/button';
 import {Input} from './ui/input';
 import {Label} from './ui/label';
 import {PackVersionPicker} from './pack-version-picker';
+import {EdgeGlass} from './scroll-edge';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogFooter} from './ui/dialog';
 import {deploymentAction,emptyConnection,maximumServerMemory,minimumServerMemory,serverAddress,type LocalServerAction,type LocalServerStatus,type ServerDraft,type ServerInspection,type ServerInstance,type SftpSettings} from '../lib/server-instances';
 
@@ -132,7 +133,7 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
   const recover=!!inspection?.recoveryRequired;
   const canSave=!!draft.name.trim()&&(draft.target.kind==='local'?!!draft.target.directory:!!draft.target.connection.host&&!!draft.target.connection.username);
   return <>
-    <div className="page-heading server-heading"><div><h1>Servers</h1><p>Deploy Auram to a local folder or an SFTP server.</p></div><Button onClick={add} disabled={disabled} aria-label="Add server"><Plus/>Add server</Button></div>
+    <header className="page-heading view-header server-heading"><EdgeGlass/><div><h1>Servers</h1><p>Deploy Auram to a local folder or an SFTP server.</p></div><Button onClick={add} disabled={disabled} aria-label="Add server"><Plus/>Add server</Button></header>
     {servers.length===0?<div className="servers-empty"><Server/><h2>No servers yet</h2><p>Add a local directory or connect your hosted server over SFTP.</p><Button variant="outline" onClick={add} disabled={disabled}><Plus/>Add your first server</Button></div>:<ul className="server-list" aria-label="Saved servers">{servers.map(server=>{
       const deploymentTarget=server.packVersion??targetVersion;
       const primary=deploymentAction(server.knownVersion,deploymentTarget);

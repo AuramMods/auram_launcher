@@ -2,7 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowDownToLine, ArrowRight, Check, ChevronRight, FolderOpen, Gamepad2, HardDrive, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Check, FolderOpen, Gamepad2, HardDrive, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -15,6 +15,8 @@ import { DataLocationSettings } from '@/components/data-location';
 import { GameMemoryCard } from '@/components/game-memory';
 import { PackAtmosphere, PackHeadline } from '@/components/pack-atmosphere';
 import { PackVersionPicker } from '@/components/pack-version-picker';
+import { AppearanceControl } from '@/components/appearance';
+import { EdgeGlass, useScrollEdges } from '@/components/scroll-edge';
 import type { AutomaticMemory, MemoryPreferences } from '@/lib/game-memory';
 import type { LocalServerAction, LocalServerStatus, PackVersion, ServerInstance } from '@/lib/server-instances';
 import { isNewerProgress, type JobProgress } from '@/lib/job-progress';
@@ -26,6 +28,7 @@ import { Notifications, useNotifications } from '@/components/notifications';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import emblem from '../assets/icon.png';
 import './style.css';
+import './shell.css';
 
 type Profile = {name:string;uuid:string;xuid:string};
 type AuthSettings = {microsoftClientId:string;browserLogin:boolean};
@@ -36,6 +39,8 @@ type ServerEulaPrompt = {id:string; command:'start'|'restart'; directory:string}
 type LocalServerOutcome = {status:'done'} | {status:'eulaRequired'; directory:string};
 function App() {
   const [tab,setTab]=React.useState<'play'|'server'|'settings'|{serverId:string}>('play');
+  const shell=React.useRef<HTMLDivElement>(null);
+  const bindScrollEdges=useScrollEdges(shell);
   const [status,setStatus]=React.useState<Status|null>(null);
   const {notifications,notify,remove}=useNotifications();
   const showError=React.useCallback((message:string)=>notify(message,'error'),[notify]);
@@ -178,12 +183,12 @@ function App() {
     setActive(inProgress);
   }
   const memory=status?.memory;
-  return <div className="shell dark">
+  return <div className="shell" ref={shell}>
     <aside className="sidebar">
       <div className="brand"><img src={emblem} alt=""/><span>AURAM<span className="brand-label">LAUNCHER</span></span></div>
-      <nav className="sidebar-nav" aria-label="Main navigation">{([{id:'play',label:'Play',icon:Gamepad2},{id:'server',label:'Server',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=>{
-        const selected=tab===item.id;
-        return <button key={item.id} className={`nav-item ${selected?'selected':''}`} aria-current={selected?'page':undefined} onClick={()=>setTab(item.id)}><item.icon size={17}/>{item.label}{selected&&<ChevronRight size={14} className="nav-chevron"/>}</button>;
+      <nav className="sidebar-nav" aria-label="Main navigation"><EdgeGlass direction="up"/>{([{id:'play',label:'Play',icon:Gamepad2},{id:'server',label:'Servers',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=>{
+        const selected=tab===item.id||(item.id==='server'&&consoleId!==null);
+        return <button key={item.id} className={`nav-item ${selected?'selected':''}`} aria-current={selected?'page':undefined} onClick={()=>setTab(item.id)}><item.icon size={17}/>{item.label}</button>;
       })}</nav>
       {consoles.length>0&&<nav className="sidebar-consoles" aria-label="Running servers">
         {consoles.map(server=><div key={server.id} className={`nav-console ${consoleId===server.id?'selected':''}`}>
@@ -194,14 +199,15 @@ function App() {
             disabled={!!serverActions[server.id]} onClick={()=>void controlServer(server.id,'close')}><X size={13}/></button>
         </div>)}
       </nav>}
-      <div className="sidebar-bottom"><div className="sidebar-meta">{running&&<div className="local-label"><span className="status-dot on"/>MINECRAFT RUNNING</div>}<span className="build-number">Build {status?.build??'…'}</span><button className="text-action" onClick={()=>void updateLauncher()} disabled={busy}><RefreshCw size={12}/>Check launcher updates</button></div><SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
+      <div className="sidebar-bottom"><SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
-      <main key={typeof tab==='string'?tab:'console'}>
+      <main key={typeof tab==='string'?tab:'console'} className={consoleServer?'console-main':'view-scroll'} ref={consoleServer?undefined:bindScrollEdges}>
+        <div className="view-content" data-view={typeof tab==='string'?tab:'console'}>
         {tab==='play'&&<>
           <section className="pack-panel" aria-labelledby="pack-title">
             <PackAtmosphere paused={running}/>
-            <div className="pack-top"><div className="pack-symbol"><img src={emblem} alt="Auram emblem"/></div><Badge variant="outline" className="text-zinc-400 border-zinc-800"><span className="status-dot on"/> {installed?'INSTALLED':'READY TO INSTALL'}</Badge></div>
+            <div className="pack-top"><div className="pack-symbol"><img src={emblem} alt="Auram emblem"/></div><Badge variant="outline" className="text-muted-foreground"><span className="status-dot on"/> {running?'GAME RUNNING':installed?'INSTALLED':'READY TO INSTALL'}</Badge></div>
             <div className="pack-heading"><span className="eyebrow">THE AURAM MODPACK</span><PackHeadline paused={running}/><p>Your world. Your way. Everything you need, kept up to date.</p></div>
             {beforeInstall&&<DataLocationSettings beforeInstall disabled={busy||running}
               allowPickerWhileBusy={browseDuringStartup} onBusyChange={onLocationBusyChange}
@@ -238,7 +244,8 @@ function App() {
           onControl={command=>void controlServer(consoleServer.id,command)}
           onOpenFolder={()=>void action('open_server_instance',{id:consoleServer.id})}/>}
         {tab==='settings'&&<>
-          <div className="page-heading"><h1>Settings</h1></div>
+          <header className="page-heading view-header"><EdgeGlass/><h1>Settings</h1></header>
+          <section className="appearance-section" aria-labelledby="appearance-title"><h2 id="appearance-title">Appearance</h2><AppearanceControl/></section>
           <GameMemoryCard automaticMemory={memory??null} preferences={status?.settings.memory??null} disabled={busy}
             onSave={preferences=>action('save_memory_preferences',{preferences})}/>
           <div className="detail-grid mt-5"><Card><CardHeader><CardTitle>Files & diagnostics</CardTitle><CardDescription>Repair checks your managed files and downloads only what is missing or damaged.</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>void action('open_folder',{folder:'data'})}><FolderOpen/>Data folder</Button><Button variant="outline" onClick={()=>void action('open_folder',{folder:'logs'})}>Logs</Button><Button variant="secondary" disabled={busy||running||!installed} onClick={()=>void run('repair')}><RefreshCw/>Repair installation</Button></CardContent></Card><Card><CardHeader><CardTitle>Launcher updates</CardTitle><CardDescription>New launcher builds install automatically on startup.</CardDescription></CardHeader><CardContent><Button variant="outline" disabled={busy} onClick={()=>void updateLauncher()}><RefreshCw/>Check for updates</Button><p className="mt-3 text-xs text-muted-foreground" role="status">{updateStatus||`Installed: Build ${status?.build??'…'}`}</p></CardContent></Card></div>
@@ -246,8 +253,9 @@ function App() {
             onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>
           <button className="text-action mt-6" onClick={()=>setAdvanced(!advanced)}>{advanced?'Hide':'Show'} advanced authentication settings</button>{advanced&&<Card className="mt-3"><CardContent className="pt-5"><Label htmlFor="client-id">Microsoft application ID</Label><Input id="client-id" value={settings?.microsoftClientId??''} onChange={event=>setSettings(current=>current?{...current,microsoftClientId:event.target.value}:current)} className="mt-2"/><p className="text-xs text-muted-foreground mt-2">Changing the application ID requires signing in again.</p><div className="mt-4 flex items-center justify-between gap-4"><Label htmlFor="browser-login">Use a configured browser callback</Label><Switch id="browser-login" checked={settings?.browserLogin??false} onCheckedChange={browserLogin=>setSettings(current=>current?{...current,browserLogin}:current)}/></div><p className="text-xs text-muted-foreground mt-2">Enable only for an application registration with the desktop callback configured. The existing Auram registration uses the code flow with automatic session renewal.</p><Button className="mt-3" disabled={busy} onClick={()=>void save()}>Save</Button></CardContent></Card>}
         </>}
+        </div>
       </main>
-      {busy&&<footer className="activity-bar"><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></footer>}
+      {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><div className="activity-scroll"><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></div></footer>}
     </div>
     <Notifications notifications={notifications} onRemove={remove}/>
     <Dialog open={choosePackVersion} onOpenChange={setChoosePackVersion}>
@@ -287,5 +295,4 @@ function App() {
     </Dialog>
   </div>;
 }
-document.documentElement.classList.add('dark');
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

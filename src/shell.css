@@ -1,0 +1,148 @@
+.shell {
+  display:grid;
+  grid-template-columns:var(--sidebar-width) minmax(0,1fr);
+  height:100vh;
+  height:100dvh;
+  min-height:0;
+  background:var(--background);
+}
+.sidebar {
+  position:relative;
+  inset:auto;
+  width:auto;
+  padding:28px 14px 16px;
+  gap:14px;
+  min-height:0;
+  overflow:visible;
+}
+.brand { padding:0 10px 14px; }
+.brand-label { color:var(--muted-foreground); }
+.sidebar-nav { flex-shrink:0; overflow:visible; }
+.nav-item, .nav-console { border:0; color:var(--muted-foreground); border-radius:var(--radius); }
+.nav-item { min-height:42px; font-weight:500; }
+.nav-item.selected, .nav-console.selected { background:var(--selection-fill); color:var(--primary); }
+.sidebar-consoles { min-height:0; overflow:auto; margin:0; padding:2px; }
+.sidebar-bottom { margin-top:auto; padding:0; }
+.account-menu { border:0; box-shadow:0 8px 24px #08051524; }
+.workspace, .workspace.console-workspace {
+  display:grid;
+  grid-template-rows:minmax(0, 1fr) auto;
+  height:100%;
+  width:100%;
+  margin:0;
+  min-width:0;
+  min-height:0;
+  padding:0;
+}
+.workspace.is-working { padding:0; }
+.workspace > main, .workspace.console-workspace > main {
+  width:100%;
+  min-width:0;
+  min-height:0;
+  max-width:none;
+  padding:0;
+  margin:0;
+  animation:none;
+}
+.view-scroll { overflow:auto; overscroll-behavior:contain; scroll-padding-block:105px 18px; }
+.view-content { width:min(100%, 1360px); margin-inline:auto; padding:0 var(--gutter) 38px; }
+.view-content[data-view='play'] { padding-top:24px; }
+.console-main { overflow:hidden; }
+.view-content[data-view='console'] { display:flex; width:100%; min-height:0; padding:0; }
+.view-header {
+  position:sticky;
+  z-index:5;
+  top:0;
+  margin:0 calc(-1 * var(--gutter)) 20px;
+  padding:28px var(--gutter) 17px;
+  isolation:isolate;
+}
+.view-header h1 { margin:0; font-size:clamp(27px, 4vw, 37px); font-weight:590; }
+.view-header p { margin-top:5px; font-size:13px; }
+.activity-bar, .console-workspace > .activity-bar { position:relative; inset:auto; overflow:visible; max-height:none; isolation:isolate; background:none; }
+.activity-scroll { overflow:auto; max-height:min(200px, 35dvh); }
+
+.edge-glass {
+  --edge-fade:18px;
+  position:absolute;
+  z-index:-1;
+  inset:0;
+  background:var(--background);
+  pointer-events:none;
+}
+.edge-glass--down { --edge-direction:to bottom; }
+.edge-glass--up { --edge-direction:to top; }
+.edge-glass > i { position:absolute; inset:0; display:none; }
+.sidebar-nav > .edge-glass { display:none; }
+
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  [data-scrolled] .view-header > .edge-glass,
+  [data-scrolled] .server-console-header > .edge-glass,
+  [data-scroll-ahead] .activity-bar > .edge-glass,
+  [data-scroll-ahead] .sidebar-nav > .edge-glass {
+    background:none;
+  }
+  [data-scrolled] :is(.view-header,.server-console-header) > .edge-glass { bottom:calc(-1 * var(--edge-fade)); }
+  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav) > .edge-glass { top:calc(-1 * var(--edge-fade)); }
+  [data-scrolled] :is(.view-header,.server-console-header) > .edge-glass > i,
+  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav) > .edge-glass > i {
+    display:block;
+    -webkit-backdrop-filter:blur(var(--strength));
+    backdrop-filter:blur(var(--strength));
+    mask-image:linear-gradient(var(--edge-direction), #000 calc(100% - var(--reach)), transparent calc(100% - var(--end)));
+  }
+  .edge-glass > :nth-child(1) { --strength:3px; --reach:15px; --end:0px; }
+  .edge-glass > :nth-child(2) { --strength:7px; --reach:29px; --end:5px; }
+  .edge-glass > :nth-child(3) {
+    --strength:14px;
+    --reach:37px;
+    --end:16px;
+    background:linear-gradient(var(--edge-direction), var(--background), color-mix(in srgb,var(--background) 80%,transparent) calc(100% - 20px));
+  }
+}
+
+@media (any-pointer:fine) {
+  @supports selector(::-webkit-scrollbar) {
+    .shell ::-webkit-scrollbar, [data-slot='dialog-content']::-webkit-scrollbar, .notifications::-webkit-scrollbar { width:12px; height:12px; }
+    .shell ::-webkit-scrollbar-thumb, [data-slot='dialog-content']::-webkit-scrollbar-thumb, .notifications::-webkit-scrollbar-thumb {
+      min-height:28px;
+      border:3px solid transparent;
+      border-radius:12px;
+      background:var(--scroll-thumb) padding-box;
+    }
+    .shell ::-webkit-scrollbar-thumb:is(:hover,:active), [data-slot='dialog-content']::-webkit-scrollbar-thumb:is(:hover,:active), .notifications::-webkit-scrollbar-thumb:is(:hover,:active) { background-color:var(--scroll-thumb-active); }
+    .shell ::-webkit-scrollbar-corner, [data-slot='dialog-content']::-webkit-scrollbar-corner, .notifications::-webkit-scrollbar-corner { background:none; }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .shell, [data-slot='dialog-content'], .notifications { scrollbar-color:var(--scroll-thumb) transparent; }
+    .view-scroll, .sidebar-consoles, .activity-scroll, .server-console-output, [data-slot='dialog-content'], [aria-label='Pack versions'], .notifications { scrollbar-width:thin; }
+  }
+}
+@media (prefers-reduced-motion:reduce) { .view-scroll { scroll-behavior:auto; } }
+
+@media (max-width:639px) {
+  .shell {
+    --gutter:18px;
+    --tab-bar-height:calc(62px + env(safe-area-inset-bottom));
+    grid-template-columns:minmax(0,1fr);
+    grid-template-rows:auto minmax(0,1fr);
+    padding-bottom:var(--tab-bar-height);
+  }
+  .sidebar { padding:calc(10px + env(safe-area-inset-top)) var(--gutter) 4px; gap:3px 12px; }
+  .brand { padding:0; }
+  .sidebar-nav { isolation:isolate; background:none; gap:3px; padding-inline:var(--gutter); }
+  .sidebar-nav > .edge-glass { display:block; }
+  .nav-item { margin:0; }
+  .nav-item.selected { background:none; }
+  .sidebar-consoles { display:flex; flex-wrap:nowrap; max-height:none; gap:4px; margin:0 -3px; padding:2px 3px; }
+  .nav-console { flex:0 0 auto; max-width:min(70%, 225px); }
+  .view-content { padding-bottom:24px; }
+  .view-content[data-view='play'] { padding-top:12px; }
+  .view-header { padding-block:16px 12px; margin-bottom:13px; }
+  .activity-scroll { max-height:min(154px, 31dvh); }
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .nav-item:hover { background:var(--muted); }
+  .nav-item:active { background:var(--selection-fill); }
+}
