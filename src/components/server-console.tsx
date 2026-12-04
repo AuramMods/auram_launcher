@@ -105,7 +105,7 @@ export function ServerConsole({server,status,pending,busy,error,onControl,onOpen
 
   return <section ref={surface} className="server-console" aria-label="Dedicated server console">
     <header ref={bindHeader} className="server-console-header"><EdgeGlass/>
-      <div><h1 className="server-console-name">{server.name}</h1>
+      <div><h1 className="server-console-name" title={server.name}>{server.name}</h1>
         <p aria-live="polite">{state}{server.knownVersion?` · Auram ${server.knownVersion.version}`:''}{status?.exit&&!pending?` · ${status.exit}`:''}</p>
       </div>
       <div className="server-console-actions">

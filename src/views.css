@@ -59,6 +59,7 @@
 .server-console { position:relative; --console-inset:var(--gutter); }
 .server-console-header { position:absolute; inset:0 0 auto; isolation:isolate; z-index:5; padding-block:14px 10px; }
 .server-console-header > div:nth-of-type(1) { min-width:0; overflow-wrap:anywhere; }
+.server-console-name { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .server-console-header p { font-size:12px; }
 .server-console-header .server-console-actions { max-width:100%; }
 .server-console-output { padding-top:calc(var(--console-header-height, 78px) + 8px); scroll-padding-top:calc(var(--console-header-height, 78px) + 8px); }
