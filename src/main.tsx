@@ -224,7 +224,7 @@ function App() {
             </div>
             <div className="pack-footer">
               <Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(!installed?'install':!status?.account?'signIn':'launch');}}>
-                {busy?<LoaderCircle className="animate-spin"/>:running?<Check/>:packUpdateFailed?<RefreshCw/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}
+                {busy?<LoaderCircle className="motion-safe:animate-spin"/>:running?<Check/>:packUpdateFailed?<RefreshCw/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}
                 {playLabel}{!busy&&!running&&!packUpdateFailed&&<ArrowRight className="play-arrow"/>}
               </Button>
               <div className="pack-state" role="status" data-error={packUpdateFailed||undefined}>

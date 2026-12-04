@@ -1,17 +1,8 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import StaggeredText from './react-bits/staggered-text';
+import { useReducedMotion } from './ui/use-reduced-motion';
 
 const AuroraBlur = lazy(() => import('./react-bits/aurora-blur'));
-const motionPreference = '(prefers-reduced-motion: reduce)';
-
-function subscribeToMotion(notify: () => void) {
-  const media = window.matchMedia(motionPreference);
-  media.addEventListener('change', notify);
-  return () => media.removeEventListener('change', notify);
-}
-function reducedMotion() {
-  return window.matchMedia(motionPreference).matches;
-}
 function subscribeToVisibility(notify: () => void) {
   document.addEventListener('visibilitychange', notify);
   return () => document.removeEventListener('visibilitychange', notify);
@@ -50,7 +41,7 @@ export function PackAtmosphere({ paused }: { paused: boolean }) {
   const sky = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);
   const visible = useSyncExternalStore(subscribeToVisibility, pageVisible);
-  const reduceMotion = useSyncExternalStore(subscribeToMotion, reducedMotion);
+  const reduceMotion = useReducedMotion();
   const animated = inView && visible && !reduceMotion && !paused;
 
   useEffect(() => {
@@ -84,7 +75,7 @@ export function PackAtmosphere({ paused }: { paused: boolean }) {
 }
 
 export function PackHeadline({ paused }: { paused: boolean }) {
-  const reduceMotion = useSyncExternalStore(subscribeToMotion, reducedMotion);
+  const reduceMotion = useReducedMotion();
   return <p className="pack-signature">
     <span className="sr-only">Make something extraordinary.</span>
     <span aria-hidden="true">

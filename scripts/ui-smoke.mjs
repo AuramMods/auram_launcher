@@ -172,7 +172,10 @@ try {
       if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
-      if (scenario === 'all' || scenario === 'edges') await verifyEdges(browser, url, mockScript, status, engineName);
+      if (scenario === 'all' || scenario === 'edges') {
+        await verifyReducedMotion(browser, url, mockScript, status);
+        await verifyEdges(browser, url, mockScript, status, engineName);
+      }
     }
   } finally {
     await browser.close();
@@ -633,6 +636,60 @@ async function verifySettings(browser, url, mockScript, status) {
   await page.close();
 }
 
+async function verifyReducedMotion(browser, url, mockScript, status) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 500 }, reducedMotion: 'reduce', colorScheme: process.env.AURAM_THEME || 'dark' });
+  await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(status)});` });
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const activeAnimations = locator => locator.evaluate(element => element.getAnimations({ subtree: true }).map(animation => animation.animationName ?? animation.transitionProperty));
+  const launch = button('Launch Auram');
+  await launch.hover();
+  assert.equal(await launch.evaluate(node => getComputedStyle(node, '::after').animationName), 'none', 'the hovered launch action must not glint');
+  await page.locator('.pack-atmosphere[data-animated=false]').waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.pack-atmosphere canvas').count(), 0);
+  assert.deepEqual(await activeAnimations(page.locator('.pack-panel')), []);
+  const changeVersion = button('Change version');
+  await changeVersion.click();
+  const dialog = page.getByRole('dialog', { name: 'Change client version' });
+  await dialog.waitFor();
+  assert.equal(await dialog.evaluate(node => getComputedStyle(node).animationName), 'none');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert(await changeVersion.evaluate(node => node === document.activeElement));
+
+  await button('Settings').click();
+  await button('Check for launcher updates').click();
+  const notice = button('Dismiss: Launcher is up to date.');
+  await notice.waitFor();
+  assert.deepEqual(await activeAnimations(page.getByRole('region', { name: 'Notifications' })), []);
+  const dismissal = await notice.evaluate(async node => {
+    const item = node.closest('.notification');
+    node.click();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return item.isConnected;
+  });
+  assert.equal(dismissal, false, 'reduced-motion dismissal must not wait for an exit animation');
+
+  await page.evaluate(() => {
+    const { status } = window.auramFixture;
+    status.busy = true;
+    status.progress = { jobId: 1, revision: 1, state: 'running', title: 'Verifying Auram', activePhase: 0, phases: [
+      { id: 'files', label: 'Pack files', state: 'running', completed: 0, total: 0, percent: null, detail: 'Discovering files.', batch: null },
+    ] };
+  });
+  const activity = page.getByRole('region', { name: 'Operation progress' });
+  const phase = activity.getByRole('progressbar', { name: 'Pack files', exact: true });
+  await phase.waitFor();
+  assert.equal(await phase.getAttribute('aria-valuetext'), 'Working');
+  assert.deepEqual(await activeAnimations(activity), [], 'indeterminate progress remains visible without pulsing or spinning');
+  await button('Play').click();
+  const busyAction = page.locator('.play-button');
+  await busyAction.waitFor();
+  assert(await busyAction.isDisabled());
+  assert.deepEqual(await activeAnimations(busyAction), []);
+  await page.close();
+}
+
 async function verifyEdges(browser, url, mockScript, status, engineName) {
   const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
   page.setDefaultTimeout(7000);
@@ -744,9 +801,9 @@ async function verifyEdges(browser, url, mockScript, status, engineName) {
 
   await button('Settings').press('Enter');
   await page.getByText(longPath, { exact: true }).scrollIntoViewIfNeeded();
-  await capture('long-storage-path');
   await page.waitForFunction(() => [...document.querySelectorAll('.settings-sections > *')]
     .every(node => !node.getAnimations().some(animation => animation.animationName === 'enter-up' && animation.playState !== 'finished')));
+  await capture('long-storage-path');
 
   const expectedTheme = process.env.AURAM_THEME === 'light' ? 'dark' : 'light';
   await page.evaluate(() => {

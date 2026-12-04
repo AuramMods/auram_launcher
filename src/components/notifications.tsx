@@ -1,6 +1,7 @@
 import React from 'react';
 import {createPortal} from 'react-dom';
 import {Check, CircleAlert, Info} from 'lucide-react';
+import {useReducedMotion} from './ui/use-reduced-motion';
 
 type Kind='success'|'error'|'info';
 type Notification={id:number;message:string;kind:Kind;expiresAt:number};
@@ -21,19 +22,25 @@ export function useNotifications() {
 
 function NotificationItem({notification,onRemove}:{notification:Notification;onRemove:(id:number)=>void}) {
   const [leaving,setLeaving]=React.useState(false);
+  const reduceMotion=useReducedMotion();
   React.useEffect(()=>{
     if(leaving)return;
-    const timer=setTimeout(()=>setLeaving(true),Math.max(0,notification.expiresAt-EXIT_DURATION-Date.now()));
+    const exitDuration=reduceMotion?0:EXIT_DURATION;
+    const timer=setTimeout(()=>{
+      if(reduceMotion)onRemove(notification.id);
+      else setLeaving(true);
+    },Math.max(0,notification.expiresAt-exitDuration-Date.now()));
     return ()=>clearTimeout(timer);
-  },[notification.expiresAt,leaving]);
+  },[notification.expiresAt,notification.id,onRemove,leaving,reduceMotion]);
   React.useEffect(()=>{
     if(!leaving)return;
+    if(reduceMotion){onRemove(notification.id);return;}
     const timer=setTimeout(()=>onRemove(notification.id),EXIT_DURATION);
     return ()=>clearTimeout(timer);
-  },[leaving,notification.id,onRemove]);
+  },[leaving,notification.id,onRemove,reduceMotion]);
   const Icon=notification.kind==='success'?Check:notification.kind==='error'?CircleAlert:Info;
   return <div className="notification" data-kind={notification.kind} data-state={leaving?'leaving':'visible'} role={notification.kind==='error'?'alert':'status'}>
-    <button className="notification-button" onClick={()=>setLeaving(true)} aria-label={`Dismiss: ${notification.message}`} title={notification.message} tabIndex={leaving?-1:0}>
+    <button className="notification-button" onClick={()=>reduceMotion?onRemove(notification.id):setLeaving(true)} aria-label={`Dismiss: ${notification.message}`} title={notification.message} tabIndex={leaving?-1:0}>
       <Icon size={16} aria-hidden="true"/><span>{notification.message}</span>
     </button>
   </div>;

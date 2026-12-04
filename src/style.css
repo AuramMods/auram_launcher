@@ -170,3 +170,12 @@
   [data-pin-edges] .dialog-pinned-flow > [data-slot=dialog-close]{position:sticky;grid-area:1/1;align-self:start;justify-self:end;inset:8px auto auto;margin:8px 8px 0 0;z-index:4}
   .notifications{top:calc(12px + env(safe-area-inset-top));right:12px;width:min(360px,calc(100vw - 24px))}
 }
+
+@media (prefers-reduced-motion:reduce) {
+  :is(.dialog-overlay,.dialog-panel)[data-state=open],
+  .notification,.notification[data-state=leaving],
+  .job-phase-fill.phase-working,
+  .play-button:not(:disabled):hover::after { animation:none; }
+  .nav-item,.server-open,.dialog-panel,.job-phase-fill,.pack-symbol img { transition:none; }
+  .pack-symbol:hover img { transform:none; }
+}
