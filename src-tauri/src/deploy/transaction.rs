@@ -17,6 +17,8 @@ struct Journal {
     id: String,
     actions: Vec<Action>,
     originals: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    world: Option<String>,
 }
 fn data_root(id: &str) -> String {
     format!(".auram-deploy/transactions/{id}")
@@ -42,6 +44,9 @@ fn validate(journal: &Journal) -> Result<()> {
         bail!("Invalid remote deployment journal");
     }
     let mut names = BTreeSet::new();
+    if let Some(world) = &journal.world {
+        super::world_configs::validate_world(world)?;
+    }
     for action in &journal.actions {
         safe_path(&action.path)?;
         let directory = matches!(action.kind, ActionKind::ReplaceDirectory);
@@ -56,6 +61,10 @@ fn validate(journal: &Journal) -> Result<()> {
         }
         if !(directory
             || payload_path(&action.path)
+            || journal
+                .world
+                .as_deref()
+                .is_some_and(|world| super::world_configs::is_overlay(world, action))
             || ["auram.json", ".auram-deploy.json"].contains(&action.path.as_str()))
             || !names.insert(action.path.clone())
         {
@@ -302,6 +311,7 @@ pub async fn apply(
         id: id.clone(),
         actions: plan.actions.clone(),
         originals,
+        world: plan.world,
     };
     validate(&journal)?;
     // Construct a nonempty lock directory before its atomic rename. There is

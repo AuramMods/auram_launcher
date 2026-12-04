@@ -300,6 +300,55 @@ fn baseline(remote: &DiskRemote, manifest: &Manifest, name: &str) {
 }
 
 #[tokio::test]
+async fn world_configs_follow_level_name_and_roll_back_with_the_pack() {
+    let (_temp, packs) = packs();
+    let remote = DiskRemote::new();
+    let source = "defaultconfigs/nested/mod.toml";
+    let target = "worlds/My World/serverconfig/nested/mod.toml";
+    let old = payload(&packs, "old", &[(source, b"released")]);
+    baseline(&remote, &old, "old");
+    remote.put("server.properties", b"level-name: worlds/My\\ World\n");
+    remote.put("worlds/My World/level.dat", b"world data");
+    remote.put("world/level.dat", b"not the active world");
+    remote.put("worlds/My World/serverconfig/local.toml", b"custom");
+    remote.put(target, b"old local edit");
+    payload(&packs, "new", &[(source, b"released")]);
+    let job = Job::default();
+    let plan = inspect_selected(&packs, &remote, true, &job).await.unwrap();
+    assert_eq!(plan.uploads, 1);
+    assert_eq!(plan.actions[0].path, target);
+    assert!(plan.baseline.files.is_empty());
+    remote.slow_activation.store(true, Ordering::SeqCst);
+    *remote.fail_activation.lock().unwrap() = Some(target.into());
+    assert!(apply(&packs, &remote, plan.clone(), &job).await.is_err());
+    assert_eq!(remote.get(target).unwrap(), b"old local edit");
+    assert_eq!(read_version(&remote).await.unwrap().unwrap().version, "old");
+
+    let local = local::LocalRemote::new(remote.root.path().to_owned()).unwrap();
+    let plan = inspect_selected(&packs, &local, true, &job).await.unwrap();
+    apply(&packs, &local, plan, &job).await.unwrap();
+    assert_eq!(remote.get(target).unwrap(), b"released");
+    assert_eq!(
+        remote.get("worlds/My World/level.dat").unwrap(),
+        b"world data"
+    );
+    assert_eq!(
+        remote
+            .get("worlds/My World/serverconfig/local.toml")
+            .unwrap(),
+        b"custom"
+    );
+    assert_eq!(
+        remote.get("world/level.dat").unwrap(),
+        b"not the active world"
+    );
+    assert!(remote.get("world/serverconfig/nested/mod.toml").is_none());
+    assert!(remote.get(source).is_none());
+    let repeat = inspect(&packs, &local, &job).await.unwrap();
+    assert!(repeat.actions.is_empty());
+}
+
+#[tokio::test]
 async fn unversioned_deploy_replaces_only_four_directories_without_hashing() {
     let (_t, packs) = packs();
     let remote = DiskRemote::new();

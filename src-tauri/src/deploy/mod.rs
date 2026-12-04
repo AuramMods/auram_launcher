@@ -6,6 +6,7 @@ pub use adaptive::MAX_CONNECTIONS;
 pub mod local;
 mod plan;
 mod transaction;
+mod world_configs;
 pub use plan::{inspect, inspect_selected, DeploymentPlan};
 pub use transaction::{apply, recover};
 
@@ -29,7 +30,7 @@ use crate::{
 };
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 pub const ROOTS: [&str; 4] = ["mods", "scripts", "config", "kubejs"];
 pub fn payload_path(path: &str) -> bool {
@@ -38,7 +39,7 @@ pub fn payload_path(path: &str) -> bool {
         .any(|root| path.starts_with(&format!("{root}/")))
 }
 pub fn safe_path(path: &str) -> Result<()> {
-    storage::safe_join(Path::new(""), path)?;
+    storage::validate_relative(path)?;
     if path.is_empty()
         || path.starts_with('/')
         || path.contains('\\')

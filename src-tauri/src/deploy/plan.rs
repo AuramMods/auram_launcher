@@ -47,6 +47,8 @@ pub struct DeploymentPlan {
     pub baseline: Baseline,
     #[serde(skip)]
     pub payload: Manifest,
+    #[serde(skip)]
+    pub(super) world: Option<String>,
 }
 pub async fn optional_json<T: serde::de::DeserializeOwned>(
     remote: &impl Remote,
@@ -395,6 +397,7 @@ pub async fn inspect_selected(
             files,
         },
         payload,
+        world: None,
     };
     if recovery_required {
         plan.notes.push("An interrupted or active deployment owns the remote lock. Recover it before preparing another deployment.".into());
@@ -440,6 +443,7 @@ pub async fn inspect_selected(
                 )
             };
             patch(&mut plan, remote, previous.as_ref(), base.as_ref(), job).await?;
+            super::world_configs::plan(&mut plan, remote, job).await?;
             return Ok(plan);
         }
         job.progress(
@@ -460,6 +464,7 @@ pub async fn inspect_selected(
                 plan.changelists = count;
                 let previous = previous_baseline(remote, version, &mut plan, job).await?;
                 patch(&mut plan, remote, previous.as_ref(), Some(&base), job).await?;
+                super::world_configs::plan(&mut plan, remote, job).await?;
                 return Ok(plan);
             }
             Err(error) => {
@@ -477,5 +482,8 @@ pub async fn inspect_selected(
         0,
     );
     replacement(&mut plan, remote, job).await?;
+    if plan.remote_version.is_some() {
+        super::world_configs::plan(&mut plan, remote, job).await?;
+    }
     Ok(plan)
 }

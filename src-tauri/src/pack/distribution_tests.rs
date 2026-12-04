@@ -280,6 +280,56 @@ async fn signed_discovery_and_partial_update_use_no_git_or_rest_and_repeat_downl
 }
 
 #[tokio::test]
+async fn signed_update_fetches_an_unchanged_world_config_from_its_bundle() {
+    let fixture = Fixture::new().await;
+    let mut catalog = fixture.git.catalog.clone();
+    let template = "minecraft/defaultconfigs/nested/mod.toml";
+    let entry = catalog.files.remove("minecraft/config/a.toml").unwrap();
+    catalog.files.insert(template.into(), entry.clone());
+    let mut base = fixture.baseline(&catalog);
+    base.files
+        .insert(template.into(), catalog.manifest().files[template].clone());
+    fixture.linked(&mut catalog, &base);
+    catalog.history[0].changes.remove(template);
+    let other_objects = catalog
+        .files
+        .iter()
+        .filter(|(path, _)| path.as_str() != template)
+        .map(|(_, entry)| entry.sha.clone())
+        .collect();
+    fixture.bundle(&mut catalog, other_objects);
+    fixture.bundle(&mut catalog, vec![entry.sha]);
+    fixture.publish(&catalog);
+    let packs = &fixture.git.packs;
+    storage::write_json(&packs.layout.client().join(".auram-manifest.json"), &base).unwrap();
+    let config = packs
+        .layout
+        .game()
+        .join("saves/world/serverconfig/nested/mod.toml");
+    storage::atomic_write(&config, b"local edit").unwrap();
+
+    let updated = packs.update(false, &Job::default()).await.unwrap();
+    assert_eq!(updated.tag, catalog.target);
+    assert_eq!(fs::read(config).unwrap(), b"enabled=true\n");
+    assert!(!updated
+        .files
+        .keys()
+        .any(|path| path.starts_with("minecraft/saves/")));
+    let requests = &fixture.state.lock().unwrap().requests;
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|path| path.ends_with(".zip"))
+            .count(),
+        2
+    );
+    assert!(!requests
+        .iter()
+        .any(|path| path.contains("/api/") || path.contains("/raw/")));
+    assert_eq!(fixture.git.requests.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn missing_distributions_are_cached_but_permission_and_signature_errors_do_not_downgrade() {
     let f = Fixture::new().await;
     let packs = &f.git.packs;

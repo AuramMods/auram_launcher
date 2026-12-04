@@ -19,6 +19,7 @@ pub mod git_transport;
 mod replacement;
 mod source;
 mod system_git;
+mod world_configs;
 pub use source::Repository;
 use source::{Selection, Source, CLIENT_POLICY};
 
@@ -977,6 +978,9 @@ impl Packs {
             }
             changes.extend(part.change);
         }
+        if !server && old.is_some_and(|old| old.tag != desired.tag) {
+            self.plan_world_configs(root, desired, job, &mut downloads, &mut changes)?;
+        }
         Ok(Reconciliation {
             manifest: next,
             downloads,
@@ -1086,6 +1090,88 @@ mod tests {
         assert!(version("1.0.10") > version("1.0.9"));
         assert!(version("v1.2") > version("1.1.99"));
         assert!(version("1.0.0") > version("1.0.0-beta"));
+    }
+    #[tokio::test]
+    async fn world_configs_reapply_to_every_save_only_on_version_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let layout = Layout::new(temp.path().into()).unwrap();
+        let packs = Packs::legacy_fixture(layout.clone(), Downloader::new(&layout).unwrap());
+        let template = file(b"released");
+        storage::atomic_write(&packs.blob_path(&template), b"released").unwrap();
+        let game = layout.game();
+        for (path, bytes) in [
+            (
+                "saves/first/serverconfig/nested/settings.toml",
+                b"modified".as_slice(),
+            ),
+            ("saves/first/serverconfig/local.toml", b"local"),
+            ("saves/first/level.dat", b"first world"),
+            ("saves/second/level.dat", b"second world"),
+        ] {
+            storage::atomic_write(&game.join(path), bytes).unwrap();
+        }
+        let mut desired = Manifest {
+            schema: 1,
+            policy: CLIENT_POLICY,
+            tag: PackTag {
+                name: "1".into(),
+                sha: "one".into(),
+            },
+            files: BTreeMap::from([(
+                "minecraft/defaultconfigs/nested/settings.toml".into(),
+                template.clone(),
+            )]),
+        };
+        let root = layout.client();
+        let tx = layout.state("tx");
+        let job = Job::default();
+        let installed = packs
+            .reconcile(&root, &tx, None, &desired, &job, false)
+            .await
+            .unwrap();
+        let first = game.join("saves/first/serverconfig/nested/settings.toml");
+        let second = game.join("saves/second/serverconfig/nested/settings.toml");
+        assert_eq!(fs::read(&first).unwrap(), b"modified");
+        assert!(!second.exists());
+        fs::remove_file(packs.blob_path(&template)).unwrap();
+        desired.tag = PackTag {
+            name: "2".into(),
+            sha: "two".into(),
+        };
+        let installed = packs
+            .reconcile_plan(
+                &root,
+                &tx,
+                Some(&installed),
+                &desired,
+                &job,
+                ReconcileScope::Client,
+                Some(&BTreeSet::new()),
+                ("pack-files", "pack-apply"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&first).unwrap(), b"released");
+        assert_eq!(fs::read(&second).unwrap(), b"released");
+        assert_eq!(
+            fs::read(game.join("saves/first/serverconfig/local.toml")).unwrap(),
+            b"local"
+        );
+        assert_eq!(
+            fs::read(game.join("saves/first/level.dat")).unwrap(),
+            b"first world"
+        );
+        assert_eq!(
+            fs::read(game.join("saves/second/level.dat")).unwrap(),
+            b"second world"
+        );
+        assert_eq!(installed.files, desired.files);
+        storage::atomic_write(&first, b"edited after update").unwrap();
+        packs
+            .reconcile(&root, &tx, Some(&installed), &desired, &job, false)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&first).unwrap(), b"edited after update");
     }
     #[tokio::test]
     async fn update_reuses_blobs_and_preserves_worlds_and_unknown_files() {

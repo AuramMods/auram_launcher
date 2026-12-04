@@ -158,12 +158,15 @@ async fn main() -> Result<()> {
             ("config/a.toml", b"before"),
             ("scripts/a.zs", b"script"),
             ("kubejs/server_scripts/a.js", b"js"),
+            ("defaultconfigs/nested/demo.toml", b"released world config"),
         ],
     )?;
     for (path, bytes) in [
         ("mods/client.jar.client", b"client".as_slice()),
         ("mods/rename-old.jar.client", b"same"),
         ("world/level.dat", b"world"),
+        ("world/serverconfig/nested/demo.toml", b"older world config"),
+        ("world/serverconfig/custom.toml", b"local only"),
         ("server.properties", b"private"),
     ] {
         connection::parents(&remote, path).await?;
@@ -174,6 +177,13 @@ async fn main() -> Result<()> {
         bail!("Unexpected initial plan");
     }
     deploy::apply(&packs, &remote, plan, &job).await?;
+    if remote
+        .read("world/serverconfig/nested/demo.toml", 100)
+        .await?
+        != b"older world config"
+    {
+        bail!("Initial deployment changed existing world config");
+    }
     let bytes = vec![b'x'; 262145];
     payload(
         &packs,
@@ -185,10 +195,11 @@ async fn main() -> Result<()> {
             ("config/a.toml", b"after"),
             ("scripts/a.zs", b"script"),
             ("kubejs/server_scripts/a.js", b"js"),
+            ("defaultconfigs/nested/demo.toml", b"released world config"),
         ],
     )?;
     let plan = deploy::inspect(&packs, &remote, &job).await?;
-    if plan.uploads != 6 || plan.replacements != 4 {
+    if plan.uploads != 7 || plan.replacements != 4 {
         bail!("Unexpected update plan");
     }
     // Cancellation must preserve the old version and complete recovery using
@@ -233,8 +244,16 @@ async fn main() -> Result<()> {
     }
     if remote.read("server.properties", 100).await? != b"private"
         || remote.read("world/level.dat", 100).await? != b"world"
+        || remote.read("world/serverconfig/custom.toml", 100).await? != b"local only"
     {
         bail!("Server-owned data changed");
+    }
+    if remote
+        .read("world/serverconfig/nested/demo.toml", 100)
+        .await?
+        != b"released world config"
+    {
+        bail!("Server world did not receive the released default config");
     }
     let plan = deploy::inspect(&packs, &remote, &job).await?;
     if plan.uploads + plan.removals + plan.renames != 0 {
@@ -285,6 +304,6 @@ async fn main() -> Result<()> {
         .await;
         println!("PASS: encrypted private-key authentication");
     }
-    println!("PASS: actual OpenSSH SFTP, host-key pinning/rejection, password authentication/rejection, scoped full/update deploys, disabled jar aliases, twenty separate connections, full directory replacement, streaming upload hashes, nonempty lock exclusion, preserved worlds/properties, version commit and idempotent repeat");
+    println!("PASS: actual OpenSSH SFTP, host-key pinning/rejection, password authentication/rejection, scoped full/update deploys, disabled jar aliases, twenty separate connections, full directory replacement, streaming upload hashes, nonempty lock exclusion, world config overlay with preserved world data and properties, version commit and idempotent repeat");
     Ok(())
 }
