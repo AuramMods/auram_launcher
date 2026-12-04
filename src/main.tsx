@@ -13,7 +13,7 @@ import { DataLocationSettings } from '@/components/data-location';
 import { GameMemorySettings } from '@/components/game-memory';
 import { PackAtmosphere, PackHeadline } from '@/components/pack-atmosphere';
 import { PackVersionPicker } from '@/components/pack-version-picker';
-import { AppearanceControl } from '@/components/appearance';
+import { AppearanceControl, initializeNativeAppearance } from '@/components/appearance';
 import { EdgeGlass, useScrollEdges } from '@/components/scroll-edge';
 import type { AutomaticMemory, MemoryPreferences } from '@/lib/game-memory';
 import type { LocalServerAction, LocalServerStatus, PackVersion, ServerInstance } from '@/lib/server-instances';
@@ -340,4 +340,5 @@ function App() {
     </Dialog>
   </div>;
 }
+initializeNativeAppearance();
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);

@@ -28,7 +28,7 @@ Bundled production builds require `TAURI_SIGNING_PRIVATE_KEY` and its optional `
 
 ## Playing and managing files
 
-Play shows the installed pack, its status, and the next action. Use the sidebar to switch between Play, Servers, and Settings. In a narrow window, use the tabs at the bottom. **Settings → Appearance** follows the system by default, or you can choose Light or Dark.
+Play shows the installed pack, its status, and the next action. Use the sidebar to switch between Play, Servers, and Settings. In a narrow window, use the tabs at the bottom. **Settings → Appearance** follows the system by default, or you can choose Light or Dark for the launcher and its native window.
 
 Install Auram, choose Sign in with Microsoft, then click **Copy Code**. That click copies the displayed code and opens Microsoft in your browser in one action. Complete the first sign-in, then launch. No browser or clipboard action occurs before the click. Refresh credentials are stored in macOS Keychain or Windows Credential Manager. Windows stores large sessions as bounded binary credential entries with an atomic commit pointer, avoiding the 2,560-byte per-entry limit and UTF-16 password expansion. Interrupted saves preserve the previous session, existing single-entry sessions migrate on their next save, and sign-out removes active and staged credentials. Account selection and sign-out are available in the launcher. Microsoft can require reauthentication after revocation or policy changes.
 

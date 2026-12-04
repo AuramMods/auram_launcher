@@ -1,6 +1,6 @@
 # Launcher redesign verification
 
-Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture serves the real frontend with a disposable Tauri IPC mock. A recorded command checks routing, not the command's native outcome. No production configuration or Rust source changed.
+Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture serves the real frontend with a disposable Tauri IPC mock. A recorded command checks routing, not the command's native outcome. The native appearance change updates Tauri configuration and permissions without changing Rust source.
 
 ## Where actions moved
 
@@ -33,8 +33,9 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 - `.qa/ui-settings-parity-light` contains file progress and stacked notices at 390×500 plus recorded Settings calls. The move fixture changes its returned status without moving anything on disk or relaunching.
 - `.qa/ui-edge-parity` and `.qa/ui-edge-parity-light` cover a long server name and storage path, keyboard access to the separate console action, and log space below the long title. A 33-version picker scrolls to the top before the sheet follows the drag, then dismisses without switching versions and restores focus. A simulated visual viewport resize confirms bottom anchoring, not real keyboard behavior. A notice and Cancel are visible together; status polling, progress changes and a live System theme change leave the Settings entrance at rest.
 - Before/after frame samples in `.qa/trace-before` and `.qa/trace-after` use a 24-row list and a log that appends during the test. At 390 and 1100 pixels, each 60-frame run had a 16.7–16.8 ms 95th-percentile interval and no interval over 25 ms. Disabling the new backdrop filters made no material difference in this short headless sample. This is not a native frame-rate benchmark.
-- The isolated macOS app showed the real title bar and traffic lights. An accessibility scroll moved Settings below its sticky header; `.qa/native-scroll-pair.png` shows the native result in Light. The local Windows 11 VM is invalid and no linked Windows host was available, so Windows/WebView2 remains unverified. Physical trackpad and touch, a real on-screen keyboard, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
-- `pnpm check`, `pnpm test` (21 tests) and `pnpm frontend:build` passed. No release or deployment was run.
+- The isolated macOS app at 390×500 showed the native title bar switching with Light and Dark, and System restoring the host's appearance. It also opened with the previously saved Light setting. Accessibility scrolling moved the content under both feathered edges, and the native app saved a manual 20 GiB heap in the disposable data directory. Captures are in `.qa/native-final.uqDbYn/final-light.png`, `final-dark.png`, `final-system.png` and `final-light-scroll.png`. The fixture separately checked that selecting System sends the native system-default value and that an explicit choice is applied after reload.
+- The local Windows 11 VM is invalid and no linked Windows host was available, so Windows/WebView2 remains unverified. A wheel event posted to the background macOS process did not visibly scroll; only accessibility scrolling was verified there. Physical trackpad and touch, a real on-screen keyboard, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
+- `pnpm check`, `pnpm test` (21 tests), `pnpm frontend:build` and `cargo test --manifest-path src-tauri/Cargo.toml` (170 passed, one ignored) passed. No release or deployment was run.
 
 Point `AURAM_PLAYWRIGHT` at an installed Playwright package with Chromium available. Save captures with:
 

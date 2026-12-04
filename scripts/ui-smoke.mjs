@@ -758,18 +758,24 @@ async function swipeDialog(page) {
 async function verifyAppearance(page, original) {
   const other = original === 'dark' ? 'light' : 'dark';
   const assertTheme = theme => page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, theme === 'dark');
+  const nativeThemes = () => page.evaluate(() => window.auramFixture.calls
+    .filter(call => call.cmd === 'plugin:app|set_app_theme').map(call => call.args.theme));
   const chooseTheme = name => page.getByRole('radio', { name, exact: true }).press('Space');
+  assert.deepEqual(await nativeThemes(), [null]);
   await page.emulateMedia({ colorScheme: other });
   await assertTheme(other);
   await chooseTheme(original);
   await assertTheme(original);
+  assert.deepEqual(await nativeThemes(), [null, original]);
   await page.reload();
   await assertTheme(original);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  assert.deepEqual(await nativeThemes(), [original]);
   await chooseTheme('system');
   await assertTheme(other);
   await page.emulateMedia({ colorScheme: original, reducedMotion: 'reduce' });
   await assertTheme(original);
+  assert.deepEqual(await nativeThemes(), [original, null]);
   assert.equal(await page.locator('.settings-section').first().evaluate(node => getComputedStyle(node).animationName), 'none');
 }
 
@@ -898,6 +904,7 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
   mockIPC((cmd, args) => {
     calls.push({ cmd, args: structuredClone(args) });
     switch (cmd) {
+      case 'plugin:app|set_app_theme': return null;
       case 'get_status': return structuredClone(status);
       case 'cancel_operation':
         if (status.progress) {
