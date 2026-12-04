@@ -1,0 +1,46 @@
+.pack-panel {
+  margin-inline:calc(-1 * var(--gutter));
+  padding:clamp(30px, 6vw, 80px) var(--gutter) 24px;
+  border:0;
+  border-radius:0;
+  background:none;
+  overflow:visible;
+}
+.pack-atmosphere {
+  inset:0 0 auto;
+  height:min(100%, 530px);
+  background:radial-gradient(ellipse at 77% 25%, var(--hero-sky), var(--hero-edge) 30%, transparent 72%);
+  mask-image:linear-gradient(#000 28%, transparent 98%);
+}
+:root:not(.dark) .pack-aurora { opacity:.45; }
+.pack-heading { display:grid; justify-items:start; gap:8px; padding:0; }
+.pack-heading h1 { margin:0; font-size:clamp(62px, 9vw, 118px); line-height:.94; font-weight:600; letter-spacing:-.085em; }
+.pack-heading .eyebrow { color:var(--muted-foreground); font-size:11px; font-weight:600; letter-spacing:.09em; text-transform:uppercase; }
+.pack-heading .pack-signature { color:var(--muted-foreground); font-size:clamp(15px, 2vw, 21px); letter-spacing:-.03em; }
+.pack-symbol { width:auto; height:auto; border:0; background:none; margin:0 0 10px; }
+.pack-symbol img { width:48px; height:48px; }
+.pack-footer { flex-flow:row wrap; align-items:center; justify-content:flex-start; gap:12px 20px; padding:0; margin:23px 0 12px; }
+.play-button { min-width:min(100%, 174px); min-height:46px; height:auto!important; border-radius:var(--radius)!important; font-size:14px!important; }
+.play-button svg:last-child:not(.play-arrow) { display:inline; margin-left:0; }
+.pack-state { display:grid; gap:2px; min-width:0; color:var(--muted-foreground); font-size:12px; }
+.pack-state strong { color:var(--foreground); font-size:13px; font-weight:600; }
+.pack-state[data-error] { color:var(--destructive); }
+.last-exit { max-width:65ch; overflow-wrap:anywhere; }
+.installation { max-width:46rem; margin-top:24px; }
+.installation h2 { font-size:19px; font-weight:570; letter-spacing:-.025em; }
+.installation p { margin:3px 0 13px; color:var(--muted-foreground); font-size:13px; }
+.installation-list { display:grid; justify-items:stretch; gap:4px; }
+.installation button { min-height:39px; justify-content:flex-start; gap:11px; }
+.installation button svg { color:var(--muted-foreground); }
+.installation .reinstall-action, .installation .reinstall-action svg { color:var(--destructive); }
+.installation .reinstall-action { margin-top:13px; }
+
+@media (max-width:639px) {
+  .pack-panel { padding-block:22px 14px; }
+  .pack-symbol { margin-bottom:5px; }
+  .pack-symbol img { width:36px; height:36px; }
+  .pack-heading { gap:6px; }
+  .pack-heading h1 { font-size:clamp(58px, 14vw, 76px); }
+  .pack-footer { margin-top:17px; }
+  .installation { margin-top:14px; }
+}

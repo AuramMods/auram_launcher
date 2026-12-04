@@ -85,22 +85,20 @@ export function PackAtmosphere({ paused }: { paused: boolean }) {
 
 export function PackHeadline({ paused }: { paused: boolean }) {
   const reduceMotion = useSyncExternalStore(subscribeToMotion, reducedMotion);
-  return <h1 id="pack-title">
-    {reduceMotion || paused ? <>Make something<br/>extraordinary.</> : <>
-      <span className="sr-only">Make something extraordinary.</span>
-      <span aria-hidden="true">
-        <StaggeredText
-          as="span"
-          text={'Make something\nextraordinary.'}
-          segmentBy="lines"
-          from={headlineStart}
-          to={headlineEnd}
-          blur={false}
-          duration={0.42}
-          delay={100}
-          easing={[0.18, 0.75, 0.24, 1]}
-        />
-      </span>
-    </>}
-  </h1>;
+  return <p className="pack-signature">
+    <span className="sr-only">Make something extraordinary.</span>
+    <span aria-hidden="true">
+      {reduceMotion || paused ? 'Make something extraordinary.' : <StaggeredText
+        as="span"
+        text="Make something extraordinary."
+        segmentBy="words"
+        from={headlineStart}
+        to={headlineEnd}
+        blur={false}
+        duration={0.42}
+        delay={55}
+        easing={[0.18, 0.75, 0.24, 1]}
+      />}
+    </span>
+  </p>;
 }

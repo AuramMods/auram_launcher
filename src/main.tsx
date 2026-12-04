@@ -2,10 +2,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowDownToLine, ArrowRight, Check, FolderOpen, Gamepad2, HardDrive, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, Check, FolderOpen, Gamepad2, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { JobProgressPanel } from '@/components/job-progress';
 import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
 import { SidebarAccount } from '@/components/sidebar-account';
@@ -29,6 +28,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import emblem from '../assets/icon.png';
 import './style.css';
 import './shell.css';
+import './views.css';
 
 type Profile = {name:string;uuid:string;xuid:string};
 type AuthSettings = {microsoftClientId:string;browserLogin:boolean};
@@ -183,6 +183,14 @@ function App() {
     setActive(inProgress);
   }
   const memory=status?.memory;
+  const playLabel = running ? 'Game running'
+    : preparingPack ? 'Preparing Auram…'
+    : packUpdateFailed ? (installed ? 'Retry pack update' : 'Retry startup')
+    : !installed ? 'Install Auram' : !status?.account ? 'Sign in to play' : 'Launch Auram';
+  const playStatus = running ? 'Minecraft is running'
+    : preparingPack ? (installed ? 'Checking for pack updates' : 'Checking installation')
+    : packUpdateFailed ? (installed ? 'Pack update failed' : 'Startup failed')
+    : installed ? (pinnedPack ? `Pinned to ${pinnedPack.name}` : 'Following latest') : 'Not installed';
   return <div className="shell" ref={shell}>
     <aside className="sidebar">
       <div className="brand"><img src={emblem} alt=""/><span>AURAM<span className="brand-label">LAUNCHER</span></span></div>
@@ -207,33 +215,35 @@ function App() {
         {tab==='play'&&<>
           <section className="pack-panel" aria-labelledby="pack-title">
             <PackAtmosphere paused={running}/>
-            <div className="pack-top"><div className="pack-symbol"><img src={emblem} alt="Auram emblem"/></div><Badge variant="outline" className="text-muted-foreground"><span className="status-dot on"/> {running?'GAME RUNNING':installed?'INSTALLED':'READY TO INSTALL'}</Badge></div>
-            <div className="pack-heading"><span className="eyebrow">THE AURAM MODPACK</span><PackHeadline paused={running}/><p>Your world. Your way. Everything you need, kept up to date.</p></div>
-            {beforeInstall&&<DataLocationSettings beforeInstall disabled={busy||running}
-              allowPickerWhileBusy={browseDuringStartup} onBusyChange={onLocationBusyChange}
-              onError={showError} onNotice={showNotice}/>}
-            <div className="pack-footer"><div className="pack-facts"><div><span>MINECRAFT</span><strong>1.20.1</strong></div><div><span>MOD LOADER</span><strong>Forge</strong></div><div><span>PACK VERSION</span><strong>{status?.pack?.name??'—'}</strong></div></div><Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(!installed?'install':!status?.account?'signIn':'launch');}}>{busy?<LoaderCircle className="animate-spin"/>:running?<Check/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}{running?'Game running':preparingPack?'Updating Auram…':packUpdateFailed?(status?.pack?'Retry pack update':'Retry startup'):!installed?'Install Auram':!status?.account?'Sign in to play':'Launch Auram'}{!busy&&!running&&<ArrowRight/>}</Button></div>
+            <div className="pack-heading">
+              <div className="pack-symbol"><img src={emblem} alt=""/></div>
+              <span className="eyebrow">Minecraft 1.20.1 · Forge</span>
+              <h1 id="pack-title">Auram</h1>
+              <PackHeadline paused={running}/>
+            </div>
+            <div className="pack-footer">
+              <Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(!installed?'install':!status?.account?'signIn':'launch');}}>
+                {busy?<LoaderCircle className="animate-spin"/>:running?<Check/>:packUpdateFailed?<RefreshCw/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}
+                {playLabel}{!busy&&!running&&!packUpdateFailed&&<ArrowRight className="play-arrow"/>}
+              </Button>
+              <div className="pack-state" role="status" data-error={packUpdateFailed||undefined}>
+                {status?.pack&&<strong>{status.pack.name}</strong>}<span>{playStatus}</span>
+              </div>
+            </div>
+            {beforeInstall&&<DataLocationSettings beforeInstall disabled={busy||running} allowPickerWhileBusy={browseDuringStartup}
+              onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>}
+            {status?.game.lastExit&&!running&&<p className="last-exit">{status.game.lastExit}</p>}
           </section>
-          <div className="installation-card">
-            <Card>
-              <CardHeader><CardTitle className="section-title"><HardDrive/>Your installation</CardTitle><CardDescription>Changelist updates. Cached files reused. Updates and repair preserve your worlds.</CardDescription></CardHeader>
-              <CardContent className="installation-actions">
-                {!pinnedPack&&<Button variant="outline" className="installation-tile" disabled={busy||running||!installed} onClick={()=>void run('install')}>
-                  <RefreshCw className="size-5"/><span className="installation-tile-copy"><span>Check pack updates</span><small>Find the latest pack</small></span>
-                </Button>}
-                <Button variant="outline" className="installation-tile" disabled={busy||running||!status} onClick={()=>setChoosePackVersion(true)}>
-                  <History className="size-5"/><span className="installation-tile-copy"><span>Change version</span><small>{pinnedPack?`Pinned to ${pinnedPack.name}`:'Following latest'}</small></span>
-                </Button>
-                <Button variant="outline" className="installation-tile" onClick={()=>void action('open_folder',{folder:'client'})}>
-                  <FolderOpen className="size-5"/><span className="installation-tile-copy"><span>Open game folder</span><small>Browse client files</small></span>
-                </Button>
-                <Button variant="outline" className="installation-tile" disabled={busy||running} onClick={()=>setConfirmReinstall(true)}>
-                  <Trash2 className="size-5"/><span className="installation-tile-copy"><span>Force reinstall</span><small>Reinstall from scratch</small></span>
-                </Button>
-              </CardContent>
-            </Card>
-          </div>
-          {status?.game.lastExit&&!running&&<p className="last-exit">{status.game.lastExit}</p>}
+          <section className="installation" aria-labelledby="installation-title">
+            <h2 id="installation-title">Your installation</h2>
+            <p>Pack updates and repair preserve your worlds.</p>
+            <div className="installation-list">
+              {!pinnedPack&&<Button variant="ghost" disabled={busy||running||!installed} onClick={()=>void run('install')}><RefreshCw/>Check pack updates</Button>}
+              <Button variant="ghost" disabled={busy||running||!status} onClick={()=>setChoosePackVersion(true)}><History/>Change version</Button>
+              <Button variant="ghost" onClick={()=>void action('open_folder',{folder:'client'})}><FolderOpen/>Open game folder</Button>
+            </div>
+            <Button className="reinstall-action" variant="ghost" disabled={busy||running} onClick={()=>setConfirmReinstall(true)}><Trash2/>Force reinstall</Button>
+          </section>
         </>}
         {tab==='server'&&<ServerInstances servers={servers} targetVersion={status?.pack??null} busy={busy} clientRunning={running}
           localServers={localServers} serverActions={serverActions}
