@@ -4,6 +4,7 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
+import { bindDialogViewport, bindFlyoutSwipe } from "./dialog-flyout"
 
 function Dialog({
   ...props
@@ -37,7 +38,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/70",
+        "dialog-overlay fixed inset-0 z-50 bg-black/70",
         className
       )}
       {...props}
@@ -49,26 +50,37 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  dismissOnOutside = true,
   onOpenAutoFocus,
   onCloseAutoFocus,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  dismissOnOutside?: boolean
 }) {
   const opener = React.useRef<HTMLElement | null>(null)
+  const swipeClose = React.useRef<HTMLButtonElement>(null)
+  const bindSwipe = React.useCallback((panel: HTMLDivElement | null) => {
+    if (panel && dismissOnOutside && showCloseButton) return bindFlyoutSwipe(panel, () => swipeClose.current?.click())
+  }, [dismissOnOutside, showCloseButton])
   return (
     <DialogPortal>
       <DialogOverlay />
-      {/* Grid centering keeps text out of transformed WebKit backing layers.
-          Unanimated closing also releases modal input/scroll locks immediately. */}
-      <div data-slot="dialog-positioner" className="pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
+      <div ref={bindDialogViewport} data-slot="dialog-positioner" className="dialog-positioner pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
         <DialogPrimitive.Content
+          ref={bindSwipe}
           data-slot="dialog-content"
           className={cn(
-            "pointer-events-auto relative grid w-full max-w-full max-h-[calc(100vh-2rem)] gap-4 overflow-y-auto rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 outline-none sm:max-w-sm",
+            "dialog-panel pointer-events-auto relative grid w-full min-w-0 gap-5 overflow-y-auto overscroll-contain rounded-2xl bg-popover p-6 text-sm text-popover-foreground outline-none sm:max-w-sm",
             className
           )}
           {...props}
+          data-swipe-dismissible={(dismissOnOutside && showCloseButton) || undefined}
+          onInteractOutside={event => {
+            onInteractOutside?.(event)
+            if (!dismissOnOutside) event.preventDefault()
+          }}
           onOpenAutoFocus={event => {
             opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
             onOpenAutoFocus?.(event)
@@ -85,8 +97,9 @@ function DialogContent({
           {showCloseButton && (
             <DialogPrimitive.Close data-slot="dialog-close" asChild>
               <Button
+                ref={swipeClose}
                 variant="ghost"
-                className="absolute top-2 right-2"
+                className="absolute top-3 right-3"
                 size="icon-sm"
               >
                 <XIcon
@@ -105,7 +118,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2 pr-8", className)}
       {...props}
     />
   )
@@ -123,7 +136,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "flex flex-wrap justify-end gap-2 pt-1",
         className
       )}
       {...props}

@@ -22,7 +22,6 @@ export function SidebarAccount({account,disabled,onSignIn,onSignOut}:SidebarAcco
       <DropdownMenu.Portal>
         <DropdownMenu.Content className="account-menu" side="top" align="start" sideOffset={8} collisionPadding={12} aria-label="Account actions">
           <DropdownMenu.Item className="account-menu-item" disabled={disabled} onSelect={onSignIn}><RefreshCw size={15}/>Change account</DropdownMenu.Item>
-          <DropdownMenu.Separator className="account-menu-separator"/>
           <DropdownMenu.Item className="account-menu-item" disabled={disabled} onSelect={onSignOut}><LogOut size={15}/>Sign out</DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>

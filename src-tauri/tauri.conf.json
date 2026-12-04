@@ -15,8 +15,8 @@
         "title": "Auram",
         "width": 1100,
         "height": 760,
-        "minWidth": 850,
-        "minHeight": 650,
+        "minWidth": 390,
+        "minHeight": 500,
         "backgroundColor": "#000000"
       }
     ],

@@ -181,7 +181,11 @@ function App() {
   return <div className="shell dark">
     <aside className="sidebar">
       <div className="brand"><img src={emblem} alt=""/><span>AURAM<span className="brand-label">LAUNCHER</span></span></div>
-      <nav className="sidebar-nav" aria-label="Main navigation">{([{id:'play',label:'Play',icon:Gamepad2},{id:'server',label:'Server',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=><button key={item.id} className={`nav-item ${tab===item.id?'selected':''}`} onClick={()=>setTab(item.id)}><item.icon size={17}/>{item.label}{tab===item.id&&<ChevronRight size={14} className="nav-chevron"/>}</button>)}
+      <nav className="sidebar-nav" aria-label="Main navigation">{([{id:'play',label:'Play',icon:Gamepad2},{id:'server',label:'Server',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=>{
+        const selected=tab===item.id;
+        return <button key={item.id} className={`nav-item ${selected?'selected':''}`} aria-current={selected?'page':undefined} onClick={()=>setTab(item.id)}><item.icon size={17}/>{item.label}{selected&&<ChevronRight size={14} className="nav-chevron"/>}</button>;
+      })}</nav>
+      {consoles.length>0&&<nav className="sidebar-consoles" aria-label="Running servers">
         {consoles.map(server=><div key={server.id} className={`nav-console ${consoleId===server.id?'selected':''}`}>
           <button className="nav-console-open" aria-current={consoleId===server.id?'page':undefined} onClick={()=>setTab({serverId:server.id})} title={server.name}>
             <Terminal size={15}/><span>{server.name}</span>
@@ -189,11 +193,11 @@ function App() {
           <button className="nav-console-close" aria-label={`Stop and close ${server.name}`} title="Stop and close"
             disabled={!!serverActions[server.id]} onClick={()=>void controlServer(server.id,'close')}><X size={13}/></button>
         </div>)}
-      </nav>
+      </nav>}
       <div className="sidebar-bottom"><div className="sidebar-meta">{running&&<div className="local-label"><span className="status-dot on"/>MINECRAFT RUNNING</div>}<span className="build-number">Build {status?.build??'…'}</span><button className="text-action" onClick={()=>void updateLauncher()} disabled={busy}><RefreshCw size={12}/>Check launcher updates</button></div><SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
-      <main>
+      <main key={typeof tab==='string'?tab:'console'}>
         {tab==='play'&&<>
           <section className="pack-panel" aria-labelledby="pack-title">
             <PackAtmosphere paused={running}/>
