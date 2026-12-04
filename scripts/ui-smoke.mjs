@@ -9,6 +9,7 @@ const playwright = require(process.env.AURAM_PLAYWRIGHT || 'playwright');
 const output = resolve('.qa', process.argv[2] || 'ui-current');
 await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
+const recordMotion = process.env.AURAM_RECORD_MOTION === '1';
 const scenario = process.env.AURAM_UI_SCENARIO || 'all';
 assert(['all', 'play', 'servers', 'settings', 'edges'].includes(scenario), `Unknown UI scenario: ${scenario}`);
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
@@ -45,7 +46,7 @@ try {
       const page = await browser.newPage({
         viewport: { width, height: width < 640 ? 500 : 760 },
         colorScheme: process.env.AURAM_THEME || 'dark',
-        recordVideo: process.env.AURAM_RECORD_MOTION === '1' ? { dir: output } : undefined,
+        recordVideo: recordMotion ? { dir: output } : undefined,
       });
       page.setDefaultTimeout(6000);
       const errors = [];
@@ -64,6 +65,7 @@ try {
         await navigate(/^(Server|Servers)$/);
         await page.getByRole('list', { name: 'Saved servers' }).waitFor();
         const list = await page.evaluateHandle(() => document.querySelector('.view-scroll') ?? document.scrollingElement);
+        if (recordMotion) await recordScrollInteraction(page, list, engineName, width);
         const listTrace = await measureScroll(list);
         await button('Open console · Meadow').click();
         const log = page.getByRole('log', { name: 'Server output' });
@@ -908,6 +910,40 @@ async function inspectScrolling(page, capture, output, width, engineName) {
   await writeFile(resolve(output, `${width}-motion.json`), JSON.stringify({ timing, wheel, sample }, null, 2));
   await scroller.evaluate(node => { node.scrollTop = 0; });
   await page.mouse.move(4, 4);
+}
+
+async function recordScrollInteraction(page, scroller, engineName, width) {
+  const box = await scroller.evaluate(node => {
+    if (node === document.scrollingElement) return { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+  await page.waitForTimeout(650);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 210);
+  await page.waitForTimeout(500);
+  const wheel = await scroller.evaluate(node => node.scrollTop);
+  assert(wheel > 0, 'recorded wheel input scrolls the page');
+  await page.mouse.wheel(0, 10000);
+  await page.waitForTimeout(500);
+  const end = await scroller.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+  assert(Math.abs(end) <= 1, 'recorded wheel input reaches the end');
+  await page.mouse.wheel(0, -10000);
+  await page.waitForTimeout(500);
+  let drag = null;
+  if (engineName === 'chromium' && width === 1100) {
+    const thumbX = box.x + box.width - 6;
+    await page.mouse.move(thumbX, box.y + 32);
+    await page.waitForTimeout(300);
+    const start = await scroller.evaluate(node => node.scrollTop);
+    await page.mouse.down();
+    await page.mouse.move(thumbX, box.y + 112, { steps: 16 });
+    await page.waitForTimeout(350);
+    drag = (await scroller.evaluate(node => node.scrollTop)) - start;
+    await page.mouse.up();
+    assert(drag > 100, 'recorded thumb drag scrolls the page');
+  }
+  await writeFile(resolve(output, `${width}-scroll-interaction.json`), JSON.stringify({ wheel, end, drag }, null, 2));
 }
 
 async function measureScroll(scroller) {
