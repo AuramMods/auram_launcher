@@ -2,7 +2,6 @@ import React from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {FolderOpen,RefreshCw,Undo2} from 'lucide-react';
 import {Button} from './ui/button';
-import {Card,CardContent,CardDescription,CardHeader,CardTitle} from './ui/card';
 import {Dialog,DialogContent,DialogDescription,DialogFooter,DialogHeader,DialogTitle} from './ui/dialog';
 
 type Location={currentPath:string;defaultPath:string;folderName:string;isDefault:boolean;pendingPath:string|null;cleanupPending:boolean;unavailable:string|null;notice:string|null;applicationPath:string;platform:'windows'|'macos'};
@@ -48,7 +47,7 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
     <p className="text-xs text-muted-foreground">
       {beforeInstall ? 'Installation location' : `Data folder${location?.isDefault ? ' · Default' : ''}`}
     </p>
-    <code className="mt-1 block break-all text-xs text-zinc-300">{location?.currentPath ?? 'Loading location…'}</code>
+    <code className="mt-1 block break-all text-xs">{location?.currentPath ?? 'Loading location…'}</code>
   </div>;
   const actions = <div className="flex flex-wrap gap-2">
     <Button
@@ -65,56 +64,53 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
         onClick={() => location && setConfirmation({ change: { kind: location.unavailable ? 'resetUnavailable' : 'reset' }, destination: location.defaultPath })}
       ><Undo2/>Reset to default</Button>}
   </div>;
+  const pendingPath = location?.pendingPath;
   const feedback = <>
     {failure && <p className="text-xs text-destructive" role="alert">
       {failure} <button className="underline" onClick={() => void refresh()}>Retry</button>
     </p>}
     {location?.unavailable && <p className="text-xs text-muted-foreground" role="alert">{location.unavailable}</p>}
     {location?.notice && <p className="text-xs text-muted-foreground" role="status">{location.notice}</p>}
-    {location?.pendingPath && <div className="space-y-2 border-t border-zinc-800 pt-3">
+    {pendingPath && <div className="space-y-2 pt-3">
       <p className="text-xs text-muted-foreground">
-        {location.cleanupPending ? 'The new location is active. Finish removing the verified original copies.' : 'An interrupted data move is ready to retry.'}
+        {location?.cleanupPending ? 'The new location is active. Finish removing the verified original copies.' : 'An interrupted data move is ready to retry.'}
       </p>
-      <code className="block break-all text-xs">{location.pendingPath}</code>
+      <code className="block break-all text-xs">{pendingPath}</code>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={locked} onClick={() => setConfirmation({change:{kind:'retry'},destination:location.pendingPath!})}>
-          <RefreshCw/>{location.cleanupPending ? 'Finish move' : 'Retry move'}
+        <Button variant="outline" disabled={locked} onClick={() => setConfirmation({change:{kind:'retry'},destination:pendingPath})}>
+          <RefreshCw/>{location?.cleanupPending ? 'Finish move' : 'Retry move'}
         </Button>
-        {!location.cleanupPending && <Button variant="ghost" disabled={locked} onClick={() => void apply({kind:'cancel'})}>
+        {!location?.cleanupPending && <Button variant="ghost" disabled={locked} onClick={() => void apply({kind:'cancel'})}>
           Cancel unfinished move
         </Button>}
       </div>
     </div>}
   </>;
   return <>
-    {beforeInstall ? <div className="space-y-3 border-t border-[#241e2b] py-3">
+    {beforeInstall ? <div className="space-y-3 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         {folder}
         {actions}
       </div>
       {feedback}
-    </div> : <Card className="mt-5">
-      <CardHeader>
-        <CardTitle>Installation & data location</CardTitle>
-        <CardDescription>Client files, worlds, shared downloads, server workspace, settings, and logs live here.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    </div> : <section className="settings-section" aria-labelledby="storage-title">
+      <h2 id="storage-title">Storage</h2>
+      <div className="space-y-3">
         {folder}
         <p className="text-xs text-muted-foreground">
-          Choose a parent directory. Auram creates <span className="text-zinc-300">{location?.folderName ?? 'AuramLauncher'}</span> inside it.
-          The app and its data can be on different drives.
+          Auram stores client files, worlds, server files, settings, and logs in <code>{location?.folderName ?? 'AuramLauncher'}</code> inside the directory you choose.
         </p>
         {actions}
         {feedback}
-        <div className="border-t border-zinc-800 pt-3">
+        <div className="pt-3">
           <p className="text-xs text-muted-foreground">Application folder</p>
-          <code className="mt-1 block break-all text-xs text-zinc-400">{location?.applicationPath ?? '…'}</code>
+          <code className="mt-1 block break-all text-xs">{location?.applicationPath ?? '…'}</code>
           <p className="mt-2 text-xs text-muted-foreground">
-            {location?.platform === 'windows' ? 'Choose the application’s installation folder in the Windows installer.' : 'Move Auram.app to your preferred folder in Finder.'}
+            {location?.platform === 'windows' ? 'Choose where the app lives in the Windows installer.' : 'Move Auram.app to another folder in Finder.'} The app and its data can be on different drives.
           </p>
         </div>
-      </CardContent>
-    </Card>}
+      </div>
+    </section>}
     <Dialog open={confirmation !== null} onOpenChange={open => { if (!open) setConfirmation(null); }}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
@@ -128,7 +124,7 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
           </div>
           <div>
             <p className="text-muted-foreground">To</p>
-            <code className="block break-all mt-1 text-violet-200">{confirmation?.destination}</code>
+            <code className="block break-all mt-1">{confirmation?.destination}</code>
           </div>
         </div>
         {disabled && allowPickerWhileBusy && <p className="text-xs text-muted-foreground" role="status">

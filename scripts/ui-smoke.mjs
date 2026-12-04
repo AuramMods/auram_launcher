@@ -59,13 +59,23 @@ try {
       await button(/Force reinstall/).click();
       await page.getByRole('dialog', { name: /Force reinstall/ }).waitFor();
       await capture('reinstall');
-      await page.keyboard.press('Escape');
+      await page.mouse.click(4, 4);
+      await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      assert(await button(/Force reinstall/).evaluate(node => node === document.activeElement));
+      if (width < 640) {
+        await button(/Force reinstall/).click();
+        await swipeDialog(page);
+        await page.getByRole('dialog').waitFor({ state: 'hidden' });
+      }
       await navigate(/^(Server|Servers)$/);
       await page.getByRole('list', { name: 'Saved servers' }).waitFor();
       await capture('servers');
       await button('Open Remote archive').click();
       await page.getByRole('dialog').getByText('Trust key & connect').waitFor();
       await capture('server-editor');
+      await page.mouse.click(4, 4);
+      if (width < 640) await swipeDialog(page);
+      assert(await page.getByRole('dialog').isVisible());
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click();
       await button('Open console · Meadow').click();
       await page.getByLabel('Server output').getByText(/Auram fixture output/).first().waitFor();
@@ -74,10 +84,32 @@ try {
       await capture('console');
       await navigate('Settings');
       await page.getByText('/fixtures/auram', { exact: true }).first().waitFor();
+      await page.mouse.move(4, 4);
       await capture('settings');
+      await page.getByLabel('Manage memory automatically').uncheck();
+      await page.getByRole('slider', { name: 'Maximum game heap' }).press('ArrowRight');
+      await button('Save memory settings').click();
+      await button('Choose directory').click();
+      const move = page.getByRole('dialog', { name: 'Move launcher data?' });
+      await move.getByText('/fixtures/another-drive/AuramLauncher', { exact: true }).waitFor();
+      await capture('storage-move');
+      await page.keyboard.press('Escape');
+      await move.waitFor({ state: 'hidden' });
+      await button('Open data folder').click();
+      await button('Open logs').click();
+      await button('Check for launcher updates').click();
+      await page.getByText(/Build 42/).waitFor();
+      await button('Show options').click();
+      await page.getByLabel('Microsoft application ID').fill('fixture-app');
+      await page.getByRole('switch', { name: 'Use a configured browser callback' }).click();
+      await button('Save authentication settings').click();
       const calls = await page.evaluate(() => window.auramFixture.calls);
       assert(calls.some(({ cmd, args }) => cmd === 'send_server_command' && args.command === 'list' && args.id === 'fixture-0'));
       assert(!calls.some(({ cmd }) => cmd === 'run_operation' || cmd === 'manage_local_server'));
+      assert(!calls.some(({ cmd }) => cmd === 'change_data_location'));
+      assert(calls.some(({ cmd, args }) => cmd === 'save_memory_preferences' && args.preferences.manualHeapGib === 10));
+      assert(calls.some(({ cmd, args }) => cmd === 'save_settings' && args.settings.microsoftClientId === 'fixture-app' && args.settings.browserLogin));
+      for (const folder of ['data', 'logs']) assert(calls.some(({ cmd, args }) => cmd === 'open_folder' && args.folder === folder));
       await writeFile(resolve(output, `${width}-calls.json`), JSON.stringify(calls, null, 2));
       assert.deepEqual(errors, []);
       await page.close();
@@ -96,6 +128,19 @@ try {
 }
 console.log(`Launcher fixture captures: ${output}`);
 
+async function swipeDialog(page) {
+  await page.getByRole('dialog').getByRole('heading').first().evaluate(target => {
+    const dispatch = (type, clientY) => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [{ clientX: 150, clientY }] });
+      target.dispatchEvent(event);
+    };
+    dispatch('touchstart', 220);
+    dispatch('touchmove', 335);
+    dispatch('touchend', 335);
+  });
+}
+
 function installFixture(status) {
   const calls = [];
   window.auramFixture = { calls, status };
@@ -109,6 +154,11 @@ function installFixture(status) {
         currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
         pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
       };
+      case 'choose_data_directory': return { parentDirectory: '/fixtures/another-drive', dataDirectory: '/fixtures/another-drive/AuramLauncher' };
+      case 'save_memory_preferences': status.settings.memory = args.preferences; return null;
+      case 'save_settings': Object.assign(status.settings, args.settings); return null;
+      case 'open_folder': return null;
+      case 'cancel_server_inspection': return null;
       case 'list_pack_versions': return ['v2.8.0', 'v2.7.0', 'v2.6.0'];
       case 'inspect_server_instance': return { version: null, hostKey: { fingerprint: 'SHA256:fixture', changed: false }, recoveryRequired: false };
       case 'local_server_console': return Array.from({ length: args.after ? 1 : 75 }, (_, index) => ({

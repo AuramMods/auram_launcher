@@ -52,6 +52,7 @@
   --hero-sky: var(--sky);
   --hero-edge: var(--sky-edge);
   --hero-spark: var(--spark);
+  --dialog-scrim: #241e2c66;
 }
 
 :root.dark {
@@ -73,14 +74,13 @@
   --hero-sky: #301745;
   --hero-edge: #190d28;
   --hero-spark: #e9d4ff;
+  --dialog-scrim: #000b;
   --card-foreground: var(--foreground);
   --popover-foreground: var(--foreground);
   --secondary-foreground: var(--foreground);
   --accent-foreground: var(--foreground);
 }
 
-.appearance-section { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:28px; }
-.appearance-section h2 { font-size:17px; font-weight:550; }
 .appearance-options { display:inline-flex; gap:3px; padding:3px; border:0; background:var(--muted); border-radius:var(--radius); }
 .appearance-options label { display:grid; position:relative; cursor:pointer; }
 .appearance-options input { position:absolute; opacity:0; width:100%; height:100%; margin:0; cursor:inherit; }

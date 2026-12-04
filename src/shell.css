@@ -60,7 +60,13 @@
 .view-header h1 { margin:0; font-size:clamp(27px, 4vw, 37px); font-weight:590; }
 .view-header p { margin-top:5px; font-size:13px; }
 .activity-bar, .console-workspace > .activity-bar { position:relative; inset:auto; overflow:visible; max-height:none; isolation:isolate; background:none; }
-.activity-scroll { overflow:auto; max-height:min(200px, 35dvh); }
+.activity-scroll { overflow:auto; max-height:min(145px, 22dvh); overscroll-behavior:contain; }
+.activity-scroll:focus-visible { outline:2px solid var(--ring); outline-offset:2px; border-radius:var(--radius); }
+.settings-sections { display:grid; gap:clamp(30px, 5vw, 44px); max-width:640px; }
+.settings-section { display:grid; gap:12px; min-width:0; }
+.settings-section h2 { margin:0; font-size:17px; font-weight:600; letter-spacing:-.015em; }
+.settings-inline { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; }
+.dialog-overlay { background:var(--dialog-scrim); }
 
 .edge-glass {
   --edge-fade:18px;

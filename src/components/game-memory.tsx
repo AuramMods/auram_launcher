@@ -1,7 +1,6 @@
 import React from 'react';
 import { TriangleAlert } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Label } from './ui/label';
 import {
   describeGameMemory,
@@ -21,7 +20,7 @@ type Props = {
   onSave: (preferences: MemoryPreferences) => Promise<boolean>;
 };
 
-export function GameMemoryCard({ automaticMemory, preferences, disabled, onSave }: Props) {
+export function GameMemorySettings({ automaticMemory, preferences, disabled, onSave }: Props) {
   const [draft, setDraft] = React.useState<MemoryPreferences | null>(null);
   const [saving, setSaving] = React.useState(false);
   const selection = draft ?? preferences;
@@ -42,10 +41,9 @@ export function GameMemoryCard({ automaticMemory, preferences, disabled, onSave 
     }
   }
 
-  return <Card>
-    <CardHeader>
+  return <section className="settings-section" aria-labelledby="memory-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <CardTitle>Game memory</CardTitle>
+        <h2 id="memory-title">Game memory</h2>
         <Label htmlFor="automatic-game-memory" className="text-xs text-muted-foreground">
           <input
             id="automatic-game-memory"
@@ -64,8 +62,7 @@ export function GameMemoryCard({ automaticMemory, preferences, disabled, onSave 
           Manage memory automatically
         </Label>
       </div>
-    </CardHeader>
-    <CardContent>
+    <div>
       {memory && selection && automaticMemory ? <>
         <div className="game-memory-value">{memory.heapGib} <span>GB max heap</span></div>
         <div className="game-memory-slider">
@@ -89,7 +86,7 @@ export function GameMemoryCard({ automaticMemory, preferences, disabled, onSave 
           </div>
         </div>
         <p className="mt-4 text-xs text-muted-foreground">
-          <span className="text-violet-200">{memory.profile} tuning</span> · {memory.initialGib} GB initial heap
+          <span className="text-foreground">{memory.profile} tuning</span> · {memory.initialGib} GB initial heap
         </p>
         {selection.automatic && <p className="mt-1 text-xs text-muted-foreground">
           {automaticMemory.systemMemoryMib !== null
@@ -110,6 +107,6 @@ export function GameMemoryCard({ automaticMemory, preferences, disabled, onSave 
           <span className="text-xs text-muted-foreground">Applies on the next game launch.</span>
         </div>}
       </> : <p className="text-xs text-muted-foreground">Detecting system memory…</p>}
-    </CardContent>
-  </Card>;
+    </div>
+  </section>;
 }

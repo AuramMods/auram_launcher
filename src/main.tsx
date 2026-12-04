@@ -4,14 +4,13 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { ArrowDownToLine, ArrowRight, Check, FolderOpen, Gamepad2, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { JobProgressPanel } from '@/components/job-progress';
 import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
 import { SidebarAccount } from '@/components/sidebar-account';
 import { ServerInstances } from '@/components/server-instances';
 import { ServerConsole } from '@/components/server-console';
 import { DataLocationSettings } from '@/components/data-location';
-import { GameMemoryCard } from '@/components/game-memory';
+import { GameMemorySettings } from '@/components/game-memory';
 import { PackAtmosphere, PackHeadline } from '@/components/pack-atmosphere';
 import { PackVersionPicker } from '@/components/pack-version-picker';
 import { AppearanceControl } from '@/components/appearance';
@@ -255,17 +254,53 @@ function App() {
           onOpenFolder={()=>void action('open_server_instance',{id:consoleServer.id})}/>}
         {tab==='settings'&&<>
           <header className="page-heading view-header"><EdgeGlass/><h1>Settings</h1></header>
-          <section className="appearance-section" aria-labelledby="appearance-title"><h2 id="appearance-title">Appearance</h2><AppearanceControl/></section>
-          <GameMemoryCard automaticMemory={memory??null} preferences={status?.settings.memory??null} disabled={busy}
-            onSave={preferences=>action('save_memory_preferences',{preferences})}/>
-          <div className="detail-grid mt-5"><Card><CardHeader><CardTitle>Files & diagnostics</CardTitle><CardDescription>Repair checks your managed files and downloads only what is missing or damaged.</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>void action('open_folder',{folder:'data'})}><FolderOpen/>Data folder</Button><Button variant="outline" onClick={()=>void action('open_folder',{folder:'logs'})}>Logs</Button><Button variant="secondary" disabled={busy||running||!installed} onClick={()=>void run('repair')}><RefreshCw/>Repair installation</Button></CardContent></Card><Card><CardHeader><CardTitle>Launcher updates</CardTitle><CardDescription>New launcher builds install automatically on startup.</CardDescription></CardHeader><CardContent><Button variant="outline" disabled={busy} onClick={()=>void updateLauncher()}><RefreshCw/>Check for updates</Button><p className="mt-3 text-xs text-muted-foreground" role="status">{updateStatus||`Installed: Build ${status?.build??'…'}`}</p></CardContent></Card></div>
-          <DataLocationSettings disabled={busy||running} allowPickerWhileBusy={browseDuringStartup}
-            onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>
-          <button className="text-action mt-6" onClick={()=>setAdvanced(!advanced)}>{advanced?'Hide':'Show'} advanced authentication settings</button>{advanced&&<Card className="mt-3"><CardContent className="pt-5"><Label htmlFor="client-id">Microsoft application ID</Label><Input id="client-id" value={settings?.microsoftClientId??''} onChange={event=>setSettings(current=>current?{...current,microsoftClientId:event.target.value}:current)} className="mt-2"/><p className="text-xs text-muted-foreground mt-2">Changing the application ID requires signing in again.</p><div className="mt-4 flex items-center justify-between gap-4"><Label htmlFor="browser-login">Use a configured browser callback</Label><Switch id="browser-login" checked={settings?.browserLogin??false} onCheckedChange={browserLogin=>setSettings(current=>current?{...current,browserLogin}:current)}/></div><p className="text-xs text-muted-foreground mt-2">Enable only for an application registration with the desktop callback configured. The existing Auram registration uses the code flow with automatic session renewal.</p><Button className="mt-3" disabled={busy} onClick={()=>void save()}>Save</Button></CardContent></Card>}
+          <div className="settings-sections">
+            <section className="settings-section settings-inline" aria-labelledby="appearance-title">
+              <h2 id="appearance-title">Appearance</h2><AppearanceControl/>
+            </section>
+            <GameMemorySettings automaticMemory={memory??null} preferences={status?.settings.memory??null} disabled={busy}
+              onSave={preferences=>action('save_memory_preferences',{preferences})}/>
+            <DataLocationSettings disabled={busy||running} allowPickerWhileBusy={browseDuringStartup}
+              onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>
+            <section className="settings-section" aria-labelledby="diagnostics-title">
+              <h2 id="diagnostics-title">Files & diagnostics</h2>
+              <p className="text-sm text-muted-foreground">Repair checks managed files and downloads only what is missing or damaged.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" onClick={()=>void action('open_folder',{folder:'data'})}><FolderOpen/>Open data folder</Button>
+                <Button variant="outline" onClick={()=>void action('open_folder',{folder:'logs'})}>Open logs</Button>
+                <Button variant="outline" disabled={busy||running||!installed} onClick={()=>void run('repair')}><RefreshCw/>Repair installation</Button>
+              </div>
+            </section>
+            <section className="settings-section" aria-labelledby="updates-title">
+              <h2 id="updates-title">Launcher updates</h2>
+              <p className="text-sm text-muted-foreground">Build {status?.build??'…'} · Launcher updates install on startup.</p>
+              <div><Button variant="outline" disabled={busy} onClick={()=>void updateLauncher()}><RefreshCw/>Check for launcher updates</Button></div>
+              {updateStatus&&<p className="text-sm text-muted-foreground" role="status">{updateStatus}</p>}
+            </section>
+            <section className="settings-section" aria-labelledby="authentication-title">
+              <h2 id="authentication-title">Advanced authentication</h2>
+              <div><Button variant="outline" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>{advanced?'Hide options':'Show options'}</Button></div>
+              {advanced&&<div className="space-y-4">
+                <div className="space-y-2">
+                  <Label htmlFor="client-id">Microsoft application ID</Label>
+                  <Input id="client-id" value={settings?.microsoftClientId??''} onChange={event=>setSettings(current=>current?{...current,microsoftClientId:event.target.value}:current)} aria-describedby="client-id-note"/>
+                  <p id="client-id-note" className="text-xs text-muted-foreground">Changing the application ID requires signing in again.</p>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-4">
+                    <Label htmlFor="browser-login">Use a configured browser callback</Label>
+                    <Switch id="browser-login" checked={settings?.browserLogin??false} onCheckedChange={browserLogin=>setSettings(current=>current?{...current,browserLogin}:current)} aria-describedby="browser-login-note"/>
+                  </div>
+                  <p id="browser-login-note" className="text-xs text-muted-foreground">Enable only if your application registration has a desktop callback. The Auram registration uses a sign-in code and renews the session automatically.</p>
+                </div>
+                <Button disabled={busy||!settings} onClick={()=>void save()}>Save authentication settings</Button>
+              </div>}
+            </section>
+          </div>
         </>}
         </div>
       </main>
-      {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><div className="activity-scroll"><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></div></footer>}
+      {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></footer>}
     </div>
     <Notifications notifications={notifications} onRemove={remove}/>
     <Dialog open={choosePackVersion} onOpenChange={setChoosePackVersion}>
@@ -298,7 +333,7 @@ function App() {
     <ForceReinstallDialog open={confirmReinstall} onOpenChange={setConfirmReinstall} clientPath={status?.clientPath} busy={busy||running} onConfirm={()=>{setConfirmReinstall(false);void run('forceReinstall');}}/>
     <Dialog open={challenge!==null} onOpenChange={open=>{if(!open){setChallenge(null);void invoke('cancel_operation');}}}>
       <DialogContent className="sm:max-w-md"><DialogHeader><DialogTitle>Sign in with Microsoft</DialogTitle><DialogDescription>Copy your code, then enter it on Microsoft’s sign-in page. Auram will remember your session securely.</DialogDescription></DialogHeader>
-      <div className="rounded-lg border border-zinc-800 bg-black p-6 text-center"><code className="select-all text-3xl font-medium tracking-[.2em] text-violet-200">{challenge?.code}</code></div>
+      <div className="rounded-lg bg-muted p-6 text-center"><code className="select-all text-3xl font-medium tracking-[.2em]">{challenge?.code}</code></div>
       <p className="text-xs text-muted-foreground">The button copies this code and opens your browser in one action. Complete sign-in there, then return to Auram.</p>
       <DialogFooter><Button variant="ghost" onClick={()=>{setChallenge(null);void invoke('cancel_operation');}}>Cancel</Button><Button onClick={async()=>{try{await invoke('copy_code_and_open');setCodeCopied(true);}catch(e){showError(String(e));}}}>{codeCopied?<Check/>:<ArrowRight/>}{codeCopied?'Copy Code again':'Copy Code'}</Button></DialogFooter>
       </DialogContent>
