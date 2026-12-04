@@ -10,7 +10,7 @@ const output = resolve('.qa', process.argv[2] || 'ui-current');
 await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
 const scenario = process.env.AURAM_UI_SCENARIO || 'all';
-assert(['all', 'play', 'servers'].includes(scenario), `Unknown UI scenario: ${scenario}`);
+assert(['all', 'play', 'servers', 'settings'].includes(scenario), `Unknown UI scenario: ${scenario}`);
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
 const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
@@ -164,6 +164,7 @@ try {
       const url = server.resolvedUrls.local[0];
       if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
+      if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
     }
   } finally {
     await browser.close();
@@ -441,6 +442,150 @@ async function verifyServerEditor(page) {
   assert.deepEqual(argsFor('remove_server_instance').map(({ id }) => id), [renamed.input.id, key.input.id]);
 }
 
+async function verifySettings(browser, url, mockScript, status) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(status)});` });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog');
+  const storage = page.getByRole('region', { name: 'Storage' });
+  const capture = name => page.screenshot({ path: resolve(output, `390-${name}.png`), animations: 'disabled' });
+  const switchTo = async name => {
+    const nav = page.getByRole('navigation', { name: 'Main navigation' });
+    await nav.getByRole('button', { name, exact: true }).click();
+  };
+  await button('Launch Auram').waitFor();
+  await switchTo('Settings');
+  await storage.getByText('/Applications/Auram.app', { exact: true }).waitFor();
+  const memory = page.getByLabel('Manage memory automatically');
+  await memory.uncheck();
+  await button('Save memory settings').click();
+  await memory.check();
+  await button('Save memory settings').click();
+
+  await button('Choose directory').click();
+  await dialog.getByText(status.dataPath, { exact: true }).waitFor();
+  const chosen = '/fixtures/another-drive/AuramLauncher';
+  await dialog.getByText(chosen, { exact: true }).waitFor();
+  await button('Move & restart').click();
+  await storage.getByText(chosen, { exact: true }).waitFor();
+  await button('Reset to default').click();
+  await dialog.getByText(status.dataPath, { exact: true }).waitFor();
+  await button('Move & restart').click();
+  await storage.getByText(status.dataPath, { exact: true }).waitFor();
+  assert(await button('Reset to default').isDisabled());
+
+  await page.evaluate(chosenPath => {
+    const location = window.auramFixture.location;
+    location.currentPath = chosenPath;
+    location.isDefault = false;
+    location.unavailable = 'Fixture drive unavailable.';
+  }, chosen);
+  await switchTo('Play');
+  await switchTo('Settings');
+  await storage.getByText('Fixture drive unavailable.').waitFor();
+  assert(await button('Choose directory').isDisabled());
+  await button('Reset to default').click();
+  await dialog.getByText(/files will be left in place/).waitFor();
+  await button('Reset & restart').click();
+  await storage.getByText(status.dataPath, { exact: true }).waitFor();
+
+  await page.evaluate(chosenPath => { window.auramFixture.location.pendingPath = chosenPath; }, chosen);
+  await switchTo('Play');
+  await switchTo('Settings');
+  await button('Cancel unfinished move').click();
+  await button('Cancel unfinished move').waitFor({ state: 'detached' });
+  await page.evaluate(chosenPath => { window.auramFixture.location.pendingPath = chosenPath; }, chosen);
+  await switchTo('Play');
+  await switchTo('Settings');
+  await button('Retry move').click();
+  await dialog.getByText(chosen, { exact: true }).waitFor();
+  await button('Move & restart').click();
+  await storage.getByText(chosen, { exact: true }).waitFor();
+  await page.evaluate(chosenPath => Object.assign(window.auramFixture.location, { pendingPath: chosenPath, cleanupPending: true }), chosen);
+  await switchTo('Play');
+  await switchTo('Settings');
+  await storage.getByRole('button', { name: 'Finish move', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Finish move', exact: true }).click();
+  await button('Finish move').waitFor({ state: 'detached' });
+
+  await page.evaluate(() => { window.auramFixture.updaterError = 'Fixture updater offline.'; });
+  await button('Check for launcher updates').click();
+  const offline = button(/Dismiss: .*Fixture updater offline/);
+  await offline.waitFor();
+  await button('Check for launcher updates').click();
+  const updated = button('Dismiss: Launcher is up to date.');
+  await updated.waitFor();
+  await button('Repair installation').click();
+  const repaired = button('Dismiss: All set.');
+  await repaired.waitFor();
+  assert(await offline.isVisible());
+  assert(await updated.isVisible());
+  await capture('stacked-notices');
+  await updated.click();
+  await updated.waitFor({ state: 'detached' });
+  assert(await repaired.isVisible());
+  await repaired.waitFor({ state: 'detached' });
+
+  await page.evaluate(() => {
+    const { status } = window.auramFixture;
+    status.busy = true;
+    status.progress = { jobId: 2, revision: 1, state: 'running', title: 'Verifying Auram', activePhase: 0, phases: [
+      { id: 'files', label: 'Pack files', state: 'running', completed: 0, total: 0, percent: null, detail: 'Discovering files.', batch: null },
+    ] };
+  });
+  const activity = page.getByRole('region', { name: 'Operation progress' });
+  const phase = activity.getByRole('progressbar', { name: 'Pack files', exact: true });
+  await phase.waitFor();
+  assert.equal(await phase.getAttribute('aria-valuetext'), 'Working');
+  assert.equal(await phase.getAttribute('aria-valuenow'), null);
+  assert(await button('Choose directory').isDisabled());
+  await page.evaluate(() => {
+    const progress = window.auramFixture.status.progress;
+    progress.revision++;
+    progress.phases[0].batch = { label: 'Verify files', basis: 'files', completed: 5, total: 10, cached: 2, readyBytes: 0, totalBytes: null, percent: 50 };
+  });
+  const counts = activity.getByText('5 / 10 files ready · 2 reused', { exact: true });
+  await counts.waitFor();
+  const details = activity.getByRole('region', { name: 'Progress details' });
+  await details.focus();
+  await page.keyboard.press('End');
+  await counts.evaluate(node => {
+    const scroller = node.closest('.activity-scroll');
+    if (!scroller) throw Error('File counts must be inside the progress scroll region');
+  });
+  await page.waitForFunction(() => {
+    const details = document.querySelector('.activity-scroll');
+    return details && details.scrollHeight - details.clientHeight - details.scrollTop <= 1;
+  });
+  assert.match(await activity.innerText(), /50%\s+of files verified/);
+  await capture('file-progress');
+  await button('Cancel').click();
+  await button('Stopping').waitFor();
+  await page.evaluate(() => {
+    const { status } = window.auramFixture;
+    status.busy = false;
+    status.progress.state = 'cancelled';
+    status.progress.revision++;
+  });
+  await activity.waitFor({ state: 'hidden' });
+  const calls = await page.evaluate(() => window.auramFixture.calls);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'change_data_location').map(({ args }) => args.change), [
+    { kind: 'move', parentDirectory: '/fixtures/another-drive' }, { kind: 'reset' }, { kind: 'resetUnavailable' },
+    { kind: 'cancel' }, { kind: 'retry' }, { kind: 'retry' },
+  ]);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'save_memory_preferences').map(({ args }) => args.preferences.automatic), [false, true]);
+  assert.equal(calls.filter(({ cmd, args }) => cmd === 'update_launcher' && args.manual).length, 2);
+  assert.equal(calls.filter(({ cmd, args }) => cmd === 'run_operation' && args.operation === 'repair').length, 1);
+  assert.equal(calls.filter(({ cmd }) => cmd === 'cancel_operation').length, 1);
+  assert.deepEqual(errors, []);
+  await writeFile(resolve(output, 'settings-calls.json'), JSON.stringify(calls, null, 2));
+  await page.close();
+}
+
 async function swipeDialog(page) {
   await page.getByRole('dialog').getByRole('heading').first().evaluate(target => {
     const dispatch = (type, clientY) => {
@@ -579,7 +724,11 @@ async function measureScroll(scroller) {
 
 function installFixture(status, { latestPack, holdPreparation, requireServerEula } = {}) {
   const calls = [];
-  window.auramFixture = { calls, status };
+  const location = {
+    currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
+    pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
+  };
+  window.auramFixture = { calls, status, location };
   let completeSignIn;
   let nextServerId = 0;
   let failedInspection = false;
@@ -595,7 +744,14 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
         }
         completeSignIn?.(undefined, Error('Sign-in cancelled'));
         return null;
-      case 'update_launcher': return 'Launcher is up to date.';
+      case 'update_launcher': {
+        const error = window.auramFixture.updaterError;
+        if (error) {
+          window.auramFixture.updaterError = null;
+          throw Error(error);
+        }
+        return 'Launcher is up to date.';
+      }
       case 'prepare_pack_update':
         if (args.retry) status.packUpdate = { state: 'notInstalled', version: null, message: null, detail: null };
         if (holdPreparation && !args.retry) return new Promise(resolve => {
@@ -632,13 +788,20 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
           });
           case 'signOut': status.account = null; return null;
           case 'launch': status.game = { running: true, pid: 42, lastExit: null }; return null;
+          case 'repair': return null;
           default: throw Error(`Unimplemented isolated operation: ${args.operation}`);
         }
-      case 'get_data_location': return {
-        currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
-        pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
-      };
+      case 'get_data_location': return structuredClone(location);
       case 'choose_data_directory': return { parentDirectory: '/fixtures/another-drive', dataDirectory: '/fixtures/another-drive/AuramLauncher' };
+      case 'change_data_location': {
+        const change = args.change;
+        const destination = change.kind === 'move' ? `${change.parentDirectory}/${location.folderName}`
+          : change.kind === 'retry' ? location.pendingPath
+          : change.kind === 'reset' || change.kind === 'resetUnavailable' ? location.defaultPath : location.currentPath;
+        Object.assign(location, { currentPath: destination, isDefault: destination === location.defaultPath,
+          pendingPath: null, cleanupPending: false, unavailable: null });
+        return null;
+      }
       case 'save_memory_preferences': status.settings.memory = args.preferences; return null;
       case 'save_settings': Object.assign(status.settings, args.settings); return null;
       case 'open_folder': return null;

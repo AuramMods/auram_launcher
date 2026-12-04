@@ -15,20 +15,22 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 | Inspect or retry, view and trust host key, choose deployment version, deploy/update | Servers tiles and editor | Servers rows and editor | Fixture: failed inspection and retry, host-key preview without trust on close, explicit trust fingerprint, pin and follow, full deploy, exact switch and update. No SSH connection or real deployment. |
 | Start, stop, restart, stop-and-close, open server folder, agree to or cancel EULA | Server tiles, console, sidebar console slots and EULA dialog | Server rows, console, running-server shortcuts and EULA dialog | Fixture: EULA link IPC, Cancel sends no acceptance, Agree resumes for the prompted directory, start/restart/stop/open-folder/stop-and-close target only Workshop and leave Meadow reachable. No real server process. |
 | Send commands, read output or errors, follow tail, hold scrollback | Dedicated console | Dedicated console with fixed header and composer | Fixture: command ID/text, live log append during scrollback, End and follow-tail, switching consoles, resizing during a job. No live Minecraft server used. |
-| Automatic/manual heap | Settings memory panel | Settings → Game memory | Fixture: keyboard slider and save IPC. Native: saved and read back a manual 20 GiB setting in disposable state. |
-| Choose, reset or move data; inspect current/destination and app path | Settings → Installation & data location | Settings → Storage | Fixture: chooser IPC, destination preview and Escape without move. Real relocation and reset not exercised. |
-| Open data/logs, repair installation | Settings panels | Settings → Files & diagnostics | Fixture: data/log folder IPC. Native Finder and repair not exercised. |
-| See build and check launcher updates | Sidebar footer | Settings → Launcher updates | Fixture: manual check. Native: isolated check against an invalid local endpoint, no download. |
+| Automatic/manual heap | Settings memory panel | Settings → Game memory | Fixture: keyboard slider, save IPC and return to automatic. Native: saved and read back a manual 20 GiB setting in disposable state. |
+| Choose, reset or move data; inspect current/destination and app path | Settings → Installation & data location | Settings → Storage | Fixture: chooser, separate app path, source/destination preview and Escape without write. Confirmed move and reset, recovery from an unavailable drive, and cancel/retry/finish of pending moves reach their distinct mocked paths. No real relocation or restart. |
+| Open data/logs, repair installation | Settings panels | Settings → Files & diagnostics | Fixture: data/log folder and repair IPC. No real Finder or repair operation. |
+| See build and check launcher updates | Sidebar footer | Settings → Launcher updates | Fixture: manual check, failure and retry. Native: isolated check against an invalid local endpoint, no download. |
 | Edit Microsoft application ID and browser-callback mode | Settings advanced form | Settings → Advanced authentication | Fixture: controls and settings save IPC. No live identity provider used. |
 | Appearance | Forced dark | Settings → Appearance | Fixture: live System change, explicit override, reload retention and reduced motion. Native: switched to Light. |
-| Inspect progress, cancel, dismiss notices | Bottom progress and floating notices | Compact bottom progress, expandable details and floating notices | Fixture: byte progress, resize with Cancel visible, cancelling state, and settings notices. Real transfer cancellation, file-count progress and concurrent notice expiry not exercised end-to-end. |
+| Inspect progress, cancel, dismiss notices | Bottom progress and floating notices | Compact bottom progress, scrollable details and floating notices | Fixture: byte, file and unknown progress, cached counts, keyboard scroll to counts, resize with Cancel visible, cancelling/cancelled states, stacked notices and independent dismiss/expiry. No real transfer cancellation. |
 
 ## Evidence and repeatable checks
 
 - Chromium fixtures passed in Dark and Light at widths 390, 639, 640, 800 and 1100. Evidence is in `.qa/ui-before`, `.qa/ui-after`, `.qa/ui-after-light` and `.qa/motion-captures`. The 390-pixel captures show the feathered Play artwork, sticky header, content blurred through the tab bar, and the final action clearing the tab bar. Wide captures show the native browser thumb before hover, on hover and after a pointer drag.
+- The expanded fixture suite passed at the same five widths in both themes. The latest captures and IPC traces are in `.qa/ui-final-dark` and `.qa/ui-final-light`.
 - The fixture checked a 35 ms stagger step, the 400 ms cap, immediate focus visibility and reduced motion. It checked scrollbar drag in Chromium, log scrollback and keyboard End. The phone-width swipe used synthetic touch events, not physical hardware.
 - The Play fixture forced WebGL context creation to fail. The CSS sky and its top-edge mask remained, the canvas was removed, and the install and launch controls still worked. `.qa/ui-play-parity` contains the 390×500 fallback and device-code captures plus the recorded IPC calls.
 - `.qa/ui-server-parity-light` contains the phone-width EULA capture and recorded calls for lifecycle, both editor types and deployment selection. The arguments carry synthetic paths and credentials only.
+- `.qa/ui-settings-parity-light` contains file progress and stacked notices at 390×500 plus recorded Settings calls. The move fixture changes its returned status without moving anything on disk or relaunching.
 - Before/after frame samples in `.qa/trace-before` and `.qa/trace-after` use a 24-row list and a log that appends during the test. At 390 and 1100 pixels, each 60-frame run had a 16.7–16.8 ms 95th-percentile interval and no interval over 25 ms. Disabling the new backdrop filters made no material difference in this short headless sample. This is not a native frame-rate benchmark.
 - The isolated macOS app showed the real title bar and traffic lights. An accessibility scroll moved Settings below its sticky header; `.qa/native-scroll-pair.png` shows the native result in Light. Windows/WebView2, physical trackpad and touch, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
 - `pnpm check`, `pnpm test` (21 tests) and `pnpm frontend:build` passed. No release or deployment was run.
@@ -40,6 +42,7 @@ AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after
 AURAM_THEME=light AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after-light
 AURAM_UI_SCENARIO=play node scripts/ui-smoke.mjs ui-play-parity
 AURAM_UI_SCENARIO=servers node scripts/ui-smoke.mjs ui-server-parity
+AURAM_UI_SCENARIO=settings node scripts/ui-smoke.mjs ui-settings-parity
 AURAM_RECORD_MOTION=1 node scripts/ui-smoke.mjs motion-captures
 AURAM_TRACE_ONLY=1 node scripts/ui-smoke.mjs trace-after
 ```
