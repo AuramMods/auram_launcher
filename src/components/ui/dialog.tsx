@@ -51,6 +51,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   dismissOnOutside = true,
+  returnFocusRef,
   onOpenAutoFocus,
   onCloseAutoFocus,
   onInteractOutside,
@@ -58,6 +59,7 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   dismissOnOutside?: boolean
+  returnFocusRef?: React.RefObject<HTMLElement | null>
 }) {
   const opener = React.useRef<HTMLElement | null>(null)
   const swipeClose = React.useRef<HTMLButtonElement>(null)
@@ -87,9 +89,10 @@ function DialogContent({
           }}
           onCloseAutoFocus={event => {
             onCloseAutoFocus?.(event)
-            if (!event.defaultPrevented && opener.current?.isConnected) {
+            const target = returnFocusRef?.current ?? opener.current
+            if (!event.defaultPrevented && target?.isConnected && !target.matches(':disabled')) {
               event.preventDefault()
-              opener.current.focus({ preventScroll: true })
+              target.focus({ preventScroll: true })
             }
           }}
         >

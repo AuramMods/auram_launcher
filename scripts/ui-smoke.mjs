@@ -79,16 +79,20 @@ try {
       await page.getByRole('button', { name: /Auram v2\.7\.0/ }).waitFor();
       await capture('version');
       await page.keyboard.press('Escape');
+      await button('Change version').and(page.locator(':focus')).waitFor();
       await button(/Force reinstall/).click();
       await page.getByRole('dialog', { name: /Force reinstall/ }).waitFor();
       await capture('reinstall');
       await page.mouse.click(4, 4);
       await page.getByRole('dialog').waitFor({ state: 'hidden' });
-      assert(await button(/Force reinstall/).evaluate(node => node === document.activeElement));
+      await button('Force reinstall').and(page.locator(':focus')).waitFor();
+      assert(!await page.evaluate(() => window.auramFixture.calls.some(({ cmd, args }) => cmd === 'run_operation' && args.operation === 'forceReinstall')));
       if (width < 640) {
         await button(/Force reinstall/).click();
         await swipeDialog(page);
         await page.getByRole('dialog').waitFor({ state: 'hidden' });
+        await button('Force reinstall').and(page.locator(':focus')).waitFor();
+        assert(!await page.evaluate(() => window.auramFixture.calls.some(({ cmd, args }) => cmd === 'run_operation' && args.operation === 'forceReinstall')));
       }
       await navigate(/^(Server|Servers)$/);
       await page.getByRole('list', { name: 'Saved servers' }).waitFor();
@@ -101,6 +105,7 @@ try {
       if (width < 640) await swipeDialog(page);
       assert(await page.getByRole('dialog').isVisible());
       await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).first().click();
+      await button('Open Remote archive').and(page.locator(':focus')).waitFor();
       await button('Open console · Meadow').click();
       await page.getByLabel('Server output').getByText(/Auram fixture output/).first().waitFor();
       await page.getByLabel('Server command').fill('list');
@@ -165,7 +170,7 @@ try {
       if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
-      if (scenario === 'all' || scenario === 'edges') await verifyEdges(browser, url, mockScript, status);
+      if (scenario === 'all' || scenario === 'edges') await verifyEdges(browser, url, mockScript, status, engineName);
     }
   } finally {
     await browser.close();
@@ -459,10 +464,14 @@ async function verifySettings(browser, url, mockScript, status) {
     await nav.getByRole('button', { name, exact: true }).click();
   };
   await button('Launch Auram').waitFor();
+  const pauseMemoryEntrance = await page.addStyleTag({ content: '[aria-labelledby="memory-title"] { animation-play-state: paused !important; }' });
   await switchTo('Settings');
   await storage.getByText('/Applications/Auram.app', { exact: true }).waitFor();
   const memory = page.getByLabel('Manage memory automatically');
+  const memorySection = page.getByRole('region', { name: 'Game memory' });
+  assert.notEqual(await memorySection.evaluate(node => getComputedStyle(node).transform), 'none');
   await memory.uncheck();
+  await pauseMemoryEntrance.evaluate(node => node.remove());
   await button('Save memory settings').click();
   await memory.check();
   await button('Save memory settings').click();
@@ -587,7 +596,7 @@ async function verifySettings(browser, url, mockScript, status) {
   await page.close();
 }
 
-async function verifyEdges(browser, url, mockScript, status) {
+async function verifyEdges(browser, url, mockScript, status, engineName) {
   const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
   page.setDefaultTimeout(7000);
   const errors = [];
@@ -679,7 +688,7 @@ async function verifyEdges(browser, url, mockScript, status) {
   const shortList = await page.locator('.server-row').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).animationDelay));
   assert.deepEqual(shortList, ['0s', '0.035s']);
   await row.focus();
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(engineName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   const openConsole = button(`Open console · ${longName}`);
   assert(await openConsole.evaluate(node => node === document.activeElement));
   await capture('long-server-row');
@@ -699,6 +708,8 @@ async function verifyEdges(browser, url, mockScript, status) {
   await button('Settings').press('Enter');
   await page.getByText(longPath, { exact: true }).scrollIntoViewIfNeeded();
   await capture('long-storage-path');
+  await page.waitForFunction(() => [...document.querySelectorAll('.settings-sections > *')]
+    .every(node => !node.getAnimations().some(animation => animation.animationName === 'enter-up' && animation.playState !== 'finished')));
 
   const expectedTheme = process.env.AURAM_THEME === 'light' ? 'dark' : 'light';
   await page.evaluate(() => {

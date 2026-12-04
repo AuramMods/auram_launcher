@@ -13,11 +13,16 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
   const [failure,setFailure]=React.useState<string|null>(null);
   const [choosing,setChoosing]=React.useState(false);
   const [confirmation,setConfirmation]=React.useState<{change:Change;destination:string}|null>(null);
+  const confirmationTrigger=React.useRef<HTMLButtonElement>(null);
   const refresh=React.useCallback(async()=>{try {setLocation(await invoke<Location>('get_data_location'));setFailure(null);}catch(error){setFailure(String(error));}},[]);
   React.useEffect(()=>{void refresh();},[refresh]);
-  async function choose() {
+  function requestConfirmation(trigger:HTMLButtonElement,change:Change,destination:string) {
+    confirmationTrigger.current=trigger;
+    setConfirmation({change,destination});
+  }
+  async function choose(trigger:HTMLButtonElement) {
     setChoosing(true);
-    try {const selected=await invoke<Choice|null>('choose_data_directory');if(selected)setConfirmation({change:{kind:'move',parentDirectory:selected.parentDirectory},destination:selected.dataDirectory});}
+    try {const selected=await invoke<Choice|null>('choose_data_directory');if(selected)requestConfirmation(trigger,{kind:'move',parentDirectory:selected.parentDirectory},selected.dataDirectory);}
     catch(error){onError(String(error));}finally{setChoosing(false);}
   }
   async function apply(change:Change) {
@@ -54,14 +59,14 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
       variant="outline"
       size={beforeInstall ? 'sm' : 'default'}
       disabled={pickerLocked || !!location?.unavailable || !!location?.pendingPath}
-      onClick={() => void choose()}
+      onClick={event => void choose(event.currentTarget)}
     ><FolderOpen/>{choosing ? 'Choosing…' : 'Choose directory'}</Button>
     {(!beforeInstall || (location && !location.isDefault)) &&
       <Button
         variant="ghost"
         size={beforeInstall ? 'sm' : 'default'}
         disabled={locked || !!location?.isDefault || !!location?.pendingPath}
-        onClick={() => location && setConfirmation({ change: { kind: location.unavailable ? 'resetUnavailable' : 'reset' }, destination: location.defaultPath })}
+        onClick={event => location && requestConfirmation(event.currentTarget,{kind:location.unavailable?'resetUnavailable':'reset'},location.defaultPath)}
       ><Undo2/>Reset to default</Button>}
   </div>;
   const pendingPath = location?.pendingPath;
@@ -77,7 +82,7 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
       </p>
       <code className="block break-all text-xs">{pendingPath}</code>
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" disabled={locked} onClick={() => setConfirmation({change:{kind:'retry'},destination:pendingPath})}>
+        <Button variant="outline" disabled={locked} onClick={event => requestConfirmation(event.currentTarget,{kind:'retry'},pendingPath)}>
           <RefreshCw/>{location?.cleanupPending ? 'Finish move' : 'Retry move'}
         </Button>
         {!location?.cleanupPending && <Button variant="ghost" disabled={locked} onClick={() => void apply({kind:'cancel'})}>
@@ -112,7 +117,7 @@ export function DataLocationSettings({disabled,beforeInstall=false,allowPickerWh
       </div>
     </section>}
     <Dialog open={confirmation !== null} onOpenChange={open => { if (!open) setConfirmation(null); }}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" returnFocusRef={confirmationTrigger}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

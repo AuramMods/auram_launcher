@@ -26,7 +26,8 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 ## Evidence and repeatable checks
 
 - Chromium fixtures passed in Dark and Light at widths 390, 639, 640, 800 and 1100. Evidence is in `.qa/ui-before`, `.qa/ui-after`, `.qa/ui-after-light` and `.qa/motion-captures`. The 390-pixel captures show the feathered Play artwork, sticky header, content blurred through the tab bar, and the final action clearing the tab bar. Wide captures show the native browser thumb before hover, on hover and after a pointer drag.
-- The expanded fixture suite passed at the same five widths in both themes. The latest captures and IPC traces are in `.qa/ui-final-dark` and `.qa/ui-final-light`.
+- The expanded fixture suite passed at the same five widths in both themes in Chromium and headless WebKit. The interaction reruns are in `.qa/ui-focus-dark`, `.qa/ui-focus-light`, `.qa/ui-final-webkit-dark`, and `.qa/ui-final-webkit-light`. In the headless WebKit captures, text under the bottom bar still looked sharp. Judge the macOS blur from the native Tauri capture below, not from those WebKit captures.
+- The final interaction pass fixed two bugs. Dismissing the Play, storage, and server editor dialogs restores the control that opened them, including after a macOS WebKit mouse click or the asynchronous folder selection. A control that gets focus during entry becomes visible without jumping out from under the pointer. The fixture holds the Game memory entrance at its starting offset and clicks the checkbox before releasing the animation.
 - The fixture checked the stagger with two and 24 rows, the 400 ms cap, immediate focus visibility and reduced motion. It used Chromium wheel input and scrollbar drag, and checked log scrollback and keyboard End. The phone-width swipe used synthetic touch events, not physical hardware.
 - The Play fixture forced WebGL context creation to fail. The CSS sky and its top-edge mask remained, the canvas was removed, and the install and launch controls still worked. `.qa/ui-play-parity` contains the 390×500 fallback and device-code captures plus the recorded IPC calls.
 - `.qa/ui-server-parity-light` contains the phone-width EULA capture and recorded calls for lifecycle, both editor types and deployment selection. The arguments carry synthetic paths and credentials only.
@@ -35,6 +36,7 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 - Before/after frame samples in `.qa/trace-before` and `.qa/trace-after` use a 24-row list and a log that appends during the test. At 390 and 1100 pixels, each 60-frame run had a 16.7–16.8 ms 95th-percentile interval and no interval over 25 ms. Disabling the new backdrop filters made no material difference in this short headless sample. This is not a native frame-rate benchmark.
 - The isolated macOS app at 390×500 showed the native title bar switching with Light and Dark, and System restoring the host's appearance. It also opened with the previously saved Light setting. Accessibility scrolling moved the content under both feathered edges, and the native app saved a manual 20 GiB heap in the disposable data directory. Captures are in `.qa/native-final.uqDbYn/final-light.png`, `final-dark.png`, `final-system.png` and `final-light-scroll.png`. The fixture separately checked that selecting System sends the native system-default value and that an explicit choice is applied after reload.
 - The local Windows 11 VM is invalid and no linked Windows host was available, so Windows/WebView2 remains unverified. A wheel event posted to the background macOS process did not visibly scroll; only accessibility scrolling was verified there. Physical trackpad and touch, a real on-screen keyboard, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
+- A separate background Tauri run opened Force reinstall and dismissed it with Cancel through accessibility actions. The inactive window did not report a focused element, so focus restoration is confirmed by the browser fixtures, not that native run. The accessibility trees and action output are in `.qa/native-focus.gs2rIQ`.
 - `pnpm check`, `pnpm test` (21 tests), `pnpm frontend:build` and `cargo test --manifest-path src-tauri/Cargo.toml` (170 passed, one ignored) passed. No release or deployment was run.
 
 Point `AURAM_PLAYWRIGHT` at an installed Playwright package with Chromium available. Save captures with:
@@ -47,6 +49,7 @@ AURAM_UI_SCENARIO=servers node scripts/ui-smoke.mjs ui-server-parity
 AURAM_UI_SCENARIO=settings node scripts/ui-smoke.mjs ui-settings-parity
 AURAM_UI_SCENARIO=edges node scripts/ui-smoke.mjs ui-edge-parity
 AURAM_THEME=light AURAM_UI_SCENARIO=edges node scripts/ui-smoke.mjs ui-edge-parity-light
+AURAM_BROWSER=webkit AURAM_UI_SCENARIO=edges node scripts/ui-smoke.mjs ui-webkit-edges
 AURAM_RECORD_MOTION=1 node scripts/ui-smoke.mjs motion-captures
 AURAM_TRACE_ONLY=1 node scripts/ui-smoke.mjs trace-after
 ```

@@ -50,6 +50,8 @@ function App() {
   const [serverEula,setServerEula]=React.useState<ServerEulaPrompt|null>(null);
   const [confirmReinstall,setConfirmReinstall]=React.useState(false);
   const [choosePackVersion,setChoosePackVersion]=React.useState(false);
+  const reinstallTrigger=React.useRef<HTMLButtonElement>(null);
+  const packVersionTrigger=React.useRef<HTMLButtonElement>(null);
   const [progress,setProgress]=React.useState<JobProgress|null>(null);
   const [settings,setSettings]=React.useState<AuthSettings|null>(null);
   const [challenge,setChallenge]=React.useState<{code:string;verificationUri:string;expiresAt:number}|null>(null);
@@ -238,10 +240,10 @@ function App() {
             <p>Pack updates and repair preserve your worlds.</p>
             <div className="installation-list">
               {!pinnedPack&&<Button variant="ghost" disabled={busy||running||!installed} onClick={()=>void run('install')}><RefreshCw/>Check pack updates</Button>}
-              <Button variant="ghost" disabled={busy||running||!status} onClick={()=>setChoosePackVersion(true)}><History/>Change version</Button>
+              <Button ref={packVersionTrigger} variant="ghost" disabled={busy||running||!status} onClick={()=>setChoosePackVersion(true)}><History/>Change version</Button>
               <Button variant="ghost" onClick={()=>void action('open_folder',{folder:'client'})}><FolderOpen/>Open game folder</Button>
             </div>
-            <Button className="reinstall-action" variant="ghost" disabled={busy||running} onClick={()=>setConfirmReinstall(true)}><Trash2/>Force reinstall</Button>
+            <Button ref={reinstallTrigger} className="reinstall-action" variant="ghost" disabled={busy||running} onClick={()=>setConfirmReinstall(true)}><Trash2/>Force reinstall</Button>
           </section>
         </>}
         {tab==='server'&&<ServerInstances servers={servers} targetVersion={status?.pack??null} busy={busy} clientRunning={running}
@@ -304,7 +306,7 @@ function App() {
     </div>
     <Notifications notifications={notifications} onRemove={remove}/>
     <Dialog open={choosePackVersion} onOpenChange={setChoosePackVersion}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg" returnFocusRef={packVersionTrigger}>
         <DialogHeader>
           <DialogTitle>Change client version</DialogTitle>
           <DialogDescription>Install a specific Auram build or follow the latest release.</DialogDescription>
@@ -330,7 +332,7 @@ function App() {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-    <ForceReinstallDialog open={confirmReinstall} onOpenChange={setConfirmReinstall} clientPath={status?.clientPath} busy={busy||running} onConfirm={()=>{setConfirmReinstall(false);void run('forceReinstall');}}/>
+    <ForceReinstallDialog open={confirmReinstall} onOpenChange={setConfirmReinstall} returnFocusRef={reinstallTrigger} clientPath={status?.clientPath} busy={busy||running} onConfirm={()=>{setConfirmReinstall(false);void run('forceReinstall');}}/>
     <Dialog open={challenge!==null} onOpenChange={open=>{if(!open){setChallenge(null);void invoke('cancel_operation');}}}>
       <DialogContent className="sm:max-w-md"><DialogHeader><DialogTitle>Sign in with Microsoft</DialogTitle><DialogDescription>Copy your code, then enter it on Microsoft’s sign-in page. Auram will remember your session securely.</DialogDescription></DialogHeader>
       <div className="rounded-lg bg-muted p-6 text-center"><code className="select-all text-3xl font-medium tracking-[.2em]">{challenge?.code}</code></div>

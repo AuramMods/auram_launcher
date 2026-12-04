@@ -24,6 +24,7 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
   const [pending,setPending]=React.useState(false);
   const [detailError,setDetailError]=React.useState('');
   const [versionPicker,setVersionPicker]=React.useState(false);
+  const editorTrigger=React.useRef<HTMLButtonElement>(null);
   const request=React.useRef(0);
   const selected=React.useRef<string|null>(null);
   const mounted=React.useRef(true);
@@ -68,13 +69,15 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
     } catch(error) {if(mounted.current&&attempt===request.current)setDetailError(String(error));await refresh().catch(()=>{});}
     finally {if(inspectionRequest.current===requestId){inspectionRequest.current=null;if(mounted.current)setPending(false);}}
   }
-  function details(server:ServerInstance) {
+  function details(server:ServerInstance,trigger?:HTMLButtonElement) {
     if(disabled)return;
+    if(trigger)editorTrigger.current=trigger;
     const next={id:server.id,name:server.name,target:server.target,memoryGib:server.memoryGib??minimumServerMemory};
     selected.current=server.id;setDraft(next);setBaseline(JSON.stringify(next));setPassword('');setPassphrase('');setInspection(null);setDetailError('');setOpen(true);
     void inspect(server.id);
   }
-  function add() {
+  function add(event:React.MouseEvent<HTMLButtonElement>) {
+    editorTrigger.current=event.currentTarget;
     selected.current=null;request.current++;const next=newDraft();setDraft(next);setBaseline(JSON.stringify(next));setPassword('');setPassphrase('');setInspection(null);setDetailError('');setOpen(true);
   }
   async function chooseDirectory() {
@@ -108,8 +111,8 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
     if(serverActive(server.id))onConsole(server.id);
     else onStart(server.id);
   }
-  async function deploy(server:ServerInstance,recoverOnly=false) {
-    if(server.target.kind==='sftp'&&!server.target.connection.fingerprint){details(server);return;}
+  async function deploy(server:ServerInstance,recoverOnly=false,trigger?:HTMLButtonElement) {
+    if(server.target.kind==='sftp'&&!server.target.connection.fingerprint){details(server,trigger);return;}
     close(false);working(true);onError('');onNotice('');
     try {onNotice(await invoke<string>('deploy_server_instance',{id:server.id,recoverOnly}));}
     catch(error){onError(String(error));}
@@ -141,7 +144,7 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
       const process=localServers.get(server.id)?.state;
       const address=serverAddress(server.target);
       return <li className="server-row" key={server.id}>
-        <button className="server-open" onClick={()=>details(server)} disabled={disabled} aria-label={`Open ${server.name}`}>
+        <button className="server-open" onClick={event=>details(server,event.currentTarget)} disabled={disabled} aria-label={`Open ${server.name}`}>
           <span className="server-icon" aria-hidden="true"><Icon size={18}/></span>
           <span className="server-identity">
             <strong>{server.name}</strong>
@@ -160,9 +163,9 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
             aria-label={`${serverActive(server.id)?'Open console':'Start server'} · ${server.name}`}>
             {serverActive(server.id)?<><Terminal/>Console</>:<><Play/>Start server</>}
           </Button>}
-        {!primary.current&&<Button className="server-deploy" variant="ghost" disabled={disabled||clientRunning||serverActive(server.id)||!deploymentTarget} onClick={()=>void deploy(server)} aria-label={`${primary.label} · ${server.name}`}><ArrowUpFromLine/>{primary.label}</Button>}</div></li>;
+        {!primary.current&&<Button className="server-deploy" variant="ghost" disabled={disabled||clientRunning||serverActive(server.id)||!deploymentTarget} onClick={event=>void deploy(server,false,event.currentTarget)} aria-label={`${primary.label} · ${server.name}`}><ArrowUpFromLine/>{primary.label}</Button>}</div></li>;
     })}</ul>}
-    <Dialog open={open} onOpenChange={close}><DialogContent className="server-dialog sm:max-w-xl" dismissOnOutside={false}><DialogHeader><DialogTitle>{draft.id?draft.name:'Add server'}</DialogTitle><DialogDescription>{draft.id?'Manage this server and its deployment.':'Choose where to create or update an Auram server.'}</DialogDescription></DialogHeader>
+    <Dialog open={open} onOpenChange={close}><DialogContent className="server-dialog sm:max-w-xl" dismissOnOutside={false} returnFocusRef={editorTrigger}><DialogHeader><DialogTitle>{draft.id?draft.name:'Add server'}</DialogTitle><DialogDescription>{draft.id?'Manage this server and its deployment.':'Choose where to create or update an Auram server.'}</DialogDescription></DialogHeader>
       <div className="server-dialog-body">
         {!draft.id&&<div className="server-types" role="group" aria-label="Server location"><Button variant={draft.target.kind==='local'?'secondary':'outline'} aria-pressed={draft.target.kind==='local'} disabled={disabled} onClick={()=>edit(newDraft())}><HardDrive/>Local directory</Button><Button variant={draft.target.kind==='sftp'?'secondary':'outline'} aria-pressed={draft.target.kind==='sftp'} disabled={disabled} onClick={()=>edit({id:null,name:'SFTP server',target:{kind:'sftp',connection:emptyConnection()},memoryGib:minimumServerMemory})}><Wifi/>SFTP</Button></div>}
         {draft.id&&<div className="server-version-card" aria-live="polite"><span>CURRENT SERVER VERSION</span><strong>{pending?<><LoaderCircle className="animate-spin" size={17}/>Checking server…</>:version?`Auram ${version.version}`:'Unknown version'}</strong><p>{pending?'Reading auram.json from this destination…':dirty?'Save changes to check this destination.':detailError?'Version check failed. The last known version is shown above.':inspection&&!inspection.hostKey?(inspection.version?'Read from the server’s auram.json.':'No recognized auram.json found. A full deploy will replace the pack directories.'):'The version has not been checked yet.'}</p></div>}
