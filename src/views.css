@@ -7,10 +7,19 @@
   overflow:visible;
 }
 .pack-atmosphere {
+  --hero-feather:clamp(56px, 8vw, 96px);
   inset:0 0 auto;
   height:min(100%, 530px);
   background:radial-gradient(ellipse at 77% 25%, var(--hero-sky), var(--hero-edge) 30%, transparent 72%);
-  mask-image:linear-gradient(to bottom, transparent 0, #000 48px, #000 34%, transparent 98%);
+  mask-image:linear-gradient(to bottom,
+    transparent 0,
+    rgb(0 0 0 / 7%) calc(.16 * var(--hero-feather)),
+    rgb(0 0 0 / 27%) calc(.34 * var(--hero-feather)),
+    rgb(0 0 0 / 65%) calc(.60 * var(--hero-feather)),
+    rgb(0 0 0 / 90%) calc(.81 * var(--hero-feather)),
+    #000 var(--hero-feather),
+    #000 34%,
+    transparent 98%);
 }
 :root:not(.dark) .pack-aurora { opacity:.45; }
 .pack-heading { display:grid; justify-items:start; gap:8px; padding:0; }
@@ -94,7 +103,6 @@
 
 @media (max-width:639px) {
   .pack-panel { padding-block:22px 14px; }
-  .pack-atmosphere { mask-image:linear-gradient(to bottom, transparent 0, #000 28px, #000 34%, transparent 98%); }
   .pack-symbol { margin-bottom:5px; }
   .pack-symbol img { width:36px; height:36px; }
   .pack-heading { gap:6px; }
