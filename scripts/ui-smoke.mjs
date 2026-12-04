@@ -173,6 +173,7 @@ try {
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'edges') {
+        await verifyStartupAppearance(browser, url);
         await verifyReducedMotion(browser, url, mockScript, status);
         await verifyEdges(browser, url, mockScript, status, engineName);
       }
@@ -634,6 +635,44 @@ async function verifySettings(browser, url, mockScript, status) {
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, 'settings-calls.json'), JSON.stringify(calls, null, 2));
   await page.close();
+}
+
+async function verifyStartupAppearance(browser, url) {
+  const snapshots = [];
+  for (const colorScheme of ['light', 'dark']) {
+    const opposite = colorScheme === 'dark' ? 'light' : 'dark';
+    for (const preference of [null, opposite]) {
+      const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme });
+      try {
+        if (preference) await page.addInitScript(value => localStorage.setItem('auram.appearance', value), preference);
+        await page.route(/\/src\/main\.tsx(?:\?.*)?$/, route => route.abort());
+        await page.goto(url, { waitUntil: 'load' });
+        const canvas = await page.evaluate(() => {
+          const root = document.documentElement;
+          const { backgroundColor, colorScheme } = getComputedStyle(root);
+          return {
+            preference: root.dataset.appearance,
+            dark: root.classList.contains('dark'),
+            backgroundColor,
+            colorScheme,
+            mounted: document.querySelector('#root').hasChildNodes(),
+          };
+        });
+        const expected = preference ?? colorScheme;
+        assert.deepEqual(canvas, {
+          preference: preference ?? 'system',
+          dark: expected === 'dark',
+          backgroundColor: expected === 'dark' ? 'rgb(0, 0, 0)' : 'rgb(248, 247, 250)',
+          colorScheme: preference ?? 'light dark',
+          mounted: false,
+        }, `launch canvas with ${preference ?? 'System'} on ${colorScheme}`);
+        snapshots.push({ systemAppearance: colorScheme, ...canvas });
+      } finally {
+        await page.close();
+      }
+    }
+  }
+  await writeFile(resolve(output, 'startup-appearance.json'), JSON.stringify(snapshots, null, 2));
 }
 
 async function verifyReducedMotion(browser, url, mockScript, status) {

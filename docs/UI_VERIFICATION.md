@@ -30,6 +30,7 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 - The final interaction pass fixed two bugs. Dismissing the Play, storage, and server editor dialogs restores the control that opened them, including after a macOS WebKit mouse click or the asynchronous folder selection. A control that gets focus during entry becomes visible without jumping out from under the pointer. The fixture holds the Game memory entrance at its starting offset and clicks the checkbox before releasing the animation.
 - The fixture checked the stagger with two and 24 rows, the 400 ms cap, immediate focus visibility and reduced motion. It used Chromium wheel input and scrollbar drag, and checked log scrollback and keyboard End. The phone-width swipe used synthetic touch events, not physical hardware.
 - At 390×500 in both themes, the Chromium and WebKit fixtures confirmed that Reduce Motion leaves a static Play sky, opens the version flyout without motion, restores focus on Escape, dismisses a notice immediately, and shows indeterminate work without pulsing or spinning. With ordinary motion on, the glint and headline still animate and the Settings entrance does not replay on theme or progress changes. Chromium also verified stacked notices and their normal expiry. See `.qa/reduced-motion-*` for captures.
+- The `edges` fixture blocks the React entry and reads the launch canvas at 390×500. Chromium and WebKit both show the system colors with no saved preference and honor saved Light on a dark system and saved Dark on a light system. A separate run against the production frontend with its entry blocked verified that the loaded stylesheet matches the launch canvas and legible text colors in all four cases. See `.qa/startup-appearance*/startup-appearance.json`. This checks the web content before React mounts, not the native title bar before the webview loads.
 - Matched motion clips in `.qa/review-motion.yCPvCJ` show the 24-row list entering, wheeling to the end and back at 390×500 and 1100×760, then dragging the thumb at 1100×760. The baseline runs in its only theme, Dark; the redesign runs in Dark and Light. All runs reached the end and the wide thumb drag moved the list by over 100 px. The redesign's narrow clips show the two glass edges extending and retracting as the rows pass underneath. These are Chromium recordings, not WebView2 evidence.
 - The Play fixture forced WebGL context creation to fail. The CSS sky and its top-edge mask remained, the canvas was removed, and the install and launch controls still worked. `.qa/ui-play-parity` contains the 390×500 fallback and device-code captures plus the recorded IPC calls.
 - A native macOS Play comparison at 390×500 and 1100×760 showed a visible band where the original feather reached full opacity, especially with the live aurora in Light. The longer, eased mask starts on the canvas and reaches full strength after 56 px at the narrow size and 88 px at the wide size. In both themes, the new mask cut the color difference at the old endpoint while leaving the fully revealed sky and the Install button interior unchanged. Matched static-sky frames and separate live aurora captures are in `.qa/native-hero.hb0VrF` (before) and `.qa/native-hero.Z9MKsk` (after).
@@ -62,6 +63,16 @@ AURAM_TRACE_ONLY=1 node scripts/ui-smoke.mjs trace-after
 For the baseline trace, unpack `git archive 0646d08` into a temporary directory, link the installed `node_modules` into it, and pass its absolute path as `AURAM_UI_ROOT`. Use `AURAM_TRACE_ONLY=1` and the same widths and theme for both revisions. Also set `AURAM_RECORD_MOTION=1` to record the matching wheel and thumb interactions before the trace. Keep generated captures in ignored `.qa` storage.
 
 ## Remaining native checks
+
+Use a disposable OS account or VM for the native run so saved webview preferences are isolated too. On Windows, start a QA build from PowerShell with a fresh data path and a loopback updater endpoint:
+
+```powershell
+$env:AURAM_QA_DATA_DIR = Join-Path $PWD (".qa\native-" + [guid]::NewGuid() + "\data")
+$env:AURAM_QA_UPDATE_URL = 'http://127.0.0.1:1/fixture'
+pnpm dev --features qa
+```
+
+Leave the launcher signed out. Record the build commit, OS and renderer, and capture the unchanged window before and after each appearance switch. Report skipped checks separately from passes.
 
 - In an isolated Windows/WebView2 run, check native chrome, Light and Dark. At 390×500, scroll Settings beyond the memory section and back to both limits. Check that both glass edges soften content without obscuring their controls. Save and reopen a manual memory setting in the disposable profile.
 - On macOS and Windows, change the OS appearance while the app is running with System selected. Check that the app and native title bar update without a relaunch.
