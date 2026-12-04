@@ -6,11 +6,11 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 
 | Action | Before | Now | Evidence |
 | --- | --- | --- | --- |
-| Install, sign in, launch, see running or last exit, retry preparation | Play card and sidebar running badge | Play hero | Fixture: fresh and ready buttons. Native: isolated startup. Real sign-in, launch and pack retry not exercised. |
-| Choose a folder before installation | Below the Play card | Beside the install decision | Fixture: fresh layout. First-install picker during startup not exercised. |
-| Check pack updates, pin an exact version, follow latest, open client folder | Play card and its action tiles | Play → Your installation | Fixture: version list and Escape. Exact-version installation, follow-latest and client folder opening not exercised. |
-| Force reinstall | Play action tiles | Play → Your installation, separate from routine maintenance | Fixture: actual fixture path, warning, backdrop and swipe dismissal, restored focus, no destructive IPC. Confirmation not executed. |
-| Switch account, sign out, copy sign-in code, open browser or cancel | Sidebar account and sign-in dialog | Same | Account entry remains in the shell. Real account or browser operations not exercised. |
+| Install, sign in, launch, see running or last exit, retry preparation | Play card and sidebar running badge | Play hero | Fixture: install, sign-in, launch, running and last exit. A startup failure keeps Retry after its notice expires; retry sends initialization before pack preparation. Native: isolated startup only. |
+| Choose a folder before installation | Below the Play card | Beside the install decision | Fixture: pending startup allows browsing and destination preview but blocks applying the move. Escape restores chooser focus without a write. |
+| Check pack updates, pin an exact version, follow latest, open client folder | Play card and its action tiles | Play → Your installation | Fixture: update and client-folder IPC; keyboard trap, Escape and restored focus in version picker; filtered exact version and Follow latest send distinct arguments. |
+| Force reinstall | Play action tiles | Play → Your installation, separate from routine maintenance | Fixture: expected path and worlds warning; backdrop and swipe issue no command; keyboard confirmation issues exactly one reinstall. No files deleted. |
+| Switch account, sign out, copy sign-in code, open browser or cancel | Sidebar account and sign-in dialog | Same | Fixture: code event, copy/open IPC, cancel, sign-in completion, change account and sign-out. No live account or browser operations. |
 | Create, edit or remove local and SFTP instances; choose directory, set heap, edit credentials | Servers tiles and server editor | Servers → Add server or open a named row | Fixture: named row opens editor; outside and swipe leave form open. Writes, native folder picker and credential storage not exercised. |
 | Inspect or retry, view and trust host key, choose deployment version, deploy/update | Servers tiles and editor | Servers rows and editor | Fixture: saved SFTP row and mocked host-key prompt. No trust, remote connection or deployment sent. |
 | Start, stop, restart, stop-and-close, open server folder, agree to or cancel EULA | Server tiles, console, sidebar console slots and EULA dialog | Server rows, console, running-server shortcuts and EULA dialog | Fixture: two console shortcuts stay reachable. No process-control or EULA action sent. |
@@ -27,6 +27,7 @@ Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture 
 
 - Chromium fixtures passed in Dark and Light at widths 390, 639, 640, 800 and 1100. Evidence is in `.qa/ui-before`, `.qa/ui-after`, `.qa/ui-after-light` and `.qa/motion-captures`. The 390-pixel captures show the feathered Play artwork, sticky header, content blurred through the tab bar, and the final action clearing the tab bar. Wide captures show the native browser thumb before hover, on hover and after a pointer drag.
 - The fixture checked a 35 ms stagger step, the 400 ms cap, immediate focus visibility and reduced motion. It checked scrollbar drag in Chromium, log scrollback and keyboard End. The phone-width swipe used synthetic touch events, not physical hardware.
+- The Play fixture forced WebGL context creation to fail. The CSS sky and its top-edge mask remained, the canvas was removed, and the install and launch controls still worked. `.qa/ui-play-parity` contains the 390×500 fallback and device-code captures plus the recorded IPC calls.
 - Before/after frame samples in `.qa/trace-before` and `.qa/trace-after` use a 24-row list and a log that appends during the test. At 390 and 1100 pixels, each 60-frame run had a 16.7–16.8 ms 95th-percentile interval and no interval over 25 ms. Disabling the new backdrop filters made no material difference in this short headless sample. This is not a native frame-rate benchmark.
 - The isolated macOS app showed the real title bar and traffic lights. An accessibility scroll moved Settings below its sticky header; `.qa/native-scroll-pair.png` shows the native result in Light. Windows/WebView2, physical trackpad and touch, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
 - `pnpm check`, `pnpm test` (21 tests) and `pnpm frontend:build` passed. No release or deployment was run.
@@ -36,6 +37,7 @@ Point `AURAM_PLAYWRIGHT` at an installed Playwright package with Chromium availa
 ```sh
 AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after
 AURAM_THEME=light AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after-light
+AURAM_PLAY_ONLY=1 node scripts/ui-smoke.mjs ui-play-parity
 AURAM_RECORD_MOTION=1 node scripts/ui-smoke.mjs motion-captures
 AURAM_TRACE_ONLY=1 node scripts/ui-smoke.mjs trace-after
 ```

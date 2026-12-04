@@ -9,6 +9,7 @@ const playwright = require(process.env.AURAM_PLAYWRIGHT || 'playwright');
 const output = resolve('.qa', process.argv[2] || 'ui-current');
 await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
+const playOnly = process.env.AURAM_PLAY_ONLY === '1';
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
 const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
@@ -38,7 +39,7 @@ try {
     };
     const mockSource = await readFile(new URL(import.meta.resolve('@tauri-apps/api/mocks')), 'utf8');
     const mockScript = mockSource.slice(0, mockSource.lastIndexOf('export {'));
-    const widths = process.env.AURAM_WIDTHS?.split(',').map(Number) ?? [1100, 390];
+    const widths = playOnly ? [] : process.env.AURAM_WIDTHS?.split(',').map(Number) ?? [1100, 390];
     for (const width of widths) {
       const page = await browser.newPage({
         viewport: { width, height: width < 640 ? 500 : 760 },
@@ -159,12 +160,7 @@ try {
       await page.close();
     }
     if (!traceOnly) {
-      const fresh = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
-      const freshStatus = { ...status, pack: null, account: null, servers: [], localServers: [], packUpdate: { state: 'notInstalled', version: null, message: null, detail: null } };
-      await fresh.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(freshStatus)});` });
-      await fresh.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded', timeout: 20000 });
-      await fresh.getByRole('button', { name: 'Install Auram' }).waitFor();
-      await fresh.screenshot({ path: resolve(output, '390-fresh.png'), animations: 'disabled' });
+      await verifyPlay(browser, server.resolvedUrls.local[0], mockScript, status, pack);
     }
   } finally {
     await browser.close();
@@ -173,6 +169,130 @@ try {
   await server.close();
 }
 console.log(`Launcher fixture captures: ${output}`);
+
+async function verifyPlay(browser, url, mockScript, status, latestPack) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
+  const failedPreparation = { state: 'failed', version: null, message: 'Fixture pack preparation failed.', detail: null };
+  const initial = { ...status, pack: null, account: null, servers: [], localServers: [], packUpdate: failedPreparation };
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  page.setDefaultTimeout(7000);
+  await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(initial)}, ${JSON.stringify({ latestPack, holdPreparation: true })});` });
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (kind, ...options) {
+      if (kind.startsWith('webgl')) {
+        window.auramWebGLAttempts = (window.auramWebGLAttempts ?? 0) + 1;
+        return null;
+      }
+      return original.call(this, kind, ...options);
+    };
+  });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const dialog = page.getByRole('dialog');
+  const waitForFocus = label => page.waitForFunction(name => document.activeElement?.textContent?.trim() === name, label);
+  const operation = name => page.evaluate(value => window.auramFixture.calls.filter(({ cmd, args }) => cmd === 'run_operation' && args.operation === value).length, name);
+  const capture = name => page.screenshot({ path: resolve(output, `390-${name}.png`), animations: 'disabled' });
+  await page.waitForFunction(() => window.auramFixture.releasePreparation);
+  assert(await button('Preparing Auram…').isDisabled());
+  await button('Choose directory').click();
+  await dialog.getByText('/fixtures/another-drive/AuramLauncher', { exact: true }).waitFor();
+  assert(await button('Use folder & restart').isDisabled());
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await waitForFocus('Choose directory');
+  await page.evaluate(() => window.auramFixture.releasePreparation());
+  const retry = button('Retry startup');
+  const failureNotice = button(`Dismiss: ${failedPreparation.message}`);
+  await failureNotice.waitFor();
+  await failureNotice.waitFor({ state: 'detached' });
+  assert(await retry.isEnabled());
+  await retry.click();
+  const install = button('Install Auram');
+  await install.waitFor();
+  await page.waitForFunction(() => window.auramWebGLAttempts > 0);
+  const sky = page.locator('.pack-atmosphere');
+  const backdrop = await sky.evaluate(node => {
+    const style = getComputedStyle(node);
+    return { background: style.backgroundImage, mask: style.maskImage };
+  });
+  assert.match(backdrop.background, /radial-gradient/);
+  assert.match(backdrop.mask, /linear-gradient.*(?:transparent|rgba\(0, 0, 0, 0\)) 0px/);
+  await sky.locator('canvas').waitFor({ state: 'detached' });
+  assert(await page.getByRole('heading', { name: 'Auram', exact: true }).isVisible());
+  await capture('fresh');
+  await install.click();
+  const signIn = button('Sign in to play');
+  await signIn.waitFor();
+  await signIn.click();
+  await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
+  await capture('device-code');
+  await button('Copy Code').click();
+  await button('Copy Code again').waitFor();
+  await button('Cancel').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await signIn.click();
+  await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
+  await page.evaluate(() => window.auramFixture.finishSignIn());
+  const launch = button('Launch Auram');
+  await launch.waitFor();
+  await launch.click();
+  await button('Game running').waitFor();
+  assert(await button('Game running').isDisabled());
+  assert(await button('Force reinstall').isDisabled());
+  await page.evaluate(() => Object.assign(window.auramFixture.status.game, { running: false, pid: null, lastExit: 'Minecraft exited with code 0.' }));
+  await page.getByText('Minecraft exited with code 0.', { exact: true }).waitFor();
+  await button('Check pack updates').click();
+  await launch.waitFor();
+  const versionButton = button('Change version');
+  await versionButton.focus();
+  await page.keyboard.press('Enter');
+  await dialog.waitFor();
+  for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    assert(await dialog.evaluate(node => node.contains(document.activeElement)));
+  }
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await waitForFocus('Change version');
+  await versionButton.click();
+  await page.getByRole('textbox', { name: 'Find a pack version' }).fill('2.7');
+  await button('Auram v2.7.0').press('Enter');
+  await page.getByText('Pinned to v2.7.0', { exact: true }).waitFor();
+  assert.equal(await button('Check pack updates').count(), 0);
+  await versionButton.click();
+  await button('Follow latest').click();
+  await page.getByText('Following latest', { exact: true }).waitFor();
+  await button('Open game folder').click();
+  await button('Force reinstall').click();
+  await dialog.getByText(status.clientPath, { exact: true }).waitFor();
+  assert.match(await dialog.innerText(), /including worlds/);
+  assert.equal(await operation('forceReinstall'), 0);
+  await button('Delete pack & reinstall').press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await button('Account menu for FixturePlayer').click();
+  await page.getByRole('menuitem', { name: 'Change account' }).click();
+  await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
+  await page.evaluate(() => window.auramFixture.finishSignIn('AnotherFixture'));
+  await button('Account menu for AnotherFixture').click();
+  await page.getByRole('menuitem', { name: 'Sign out' }).click();
+  await signIn.waitFor();
+  const calls = await page.evaluate(() => window.auramFixture.calls);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'run_operation').map(({ args }) => args.operation),
+    ['install', 'signIn', 'signIn', 'launch', 'install', 'forceReinstall', 'signIn', 'signOut']);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'switch_client_version').map(({ args }) => args.version), ['v2.7.0', null]);
+  assert.deepEqual(calls.filter(({ cmd }) => ['retry_initialize', 'prepare_pack_update'].includes(cmd)), [
+    { cmd: 'prepare_pack_update', args: { retry: false } }, { cmd: 'retry_initialize', args: {} }, { cmd: 'prepare_pack_update', args: { retry: true } },
+  ]);
+  assert.equal(calls.filter(({ cmd }) => cmd === 'cancel_operation').length, 1);
+  assert(calls.some(({ cmd }) => cmd === 'copy_code_and_open'));
+  assert(calls.some(({ cmd, args }) => cmd === 'open_folder' && args.folder === 'client'));
+  assert(!calls.some(({ cmd }) => cmd === 'change_data_location'));
+  assert.deepEqual(errors, []);
+  await writeFile(resolve(output, 'play-calls.json'), JSON.stringify(calls, null, 2));
+  await page.close();
+}
 
 async function swipeDialog(page) {
   await page.getByRole('dialog').getByRole('heading').first().evaluate(target => {
@@ -310,16 +430,60 @@ async function measureScroll(scroller) {
   });
 }
 
-function installFixture(status) {
+function installFixture(status, { latestPack, holdPreparation } = {}) {
   const calls = [];
   window.auramFixture = { calls, status };
+  let completeSignIn;
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
     switch (cmd) {
       case 'get_status': return structuredClone(status);
-      case 'cancel_operation': status.progress.state = 'cancelling'; status.progress.revision += 1; return null;
+      case 'cancel_operation':
+        if (status.progress) {
+          status.progress.state = 'cancelling';
+          status.progress.revision += 1;
+        }
+        completeSignIn?.(undefined, Error('Sign-in cancelled'));
+        return null;
       case 'update_launcher': return 'Launcher is up to date.';
-      case 'prepare_pack_update': return status.packUpdate;
+      case 'prepare_pack_update':
+        if (args.retry) status.packUpdate = { state: 'notInstalled', version: null, message: null, detail: null };
+        if (holdPreparation && !args.retry) return new Promise(resolve => {
+          window.auramFixture.releasePreparation = () => resolve(structuredClone(status.packUpdate));
+        });
+        return structuredClone(status.packUpdate);
+      case 'retry_initialize': return null;
+      case 'switch_client_version':
+        status.pack = args.version ? { name: args.version, sha: 'fixture-pin' } : latestPack;
+        status.settings.packVersion = args.version ? status.pack : null;
+        status.packUpdate = { state: 'ready', version: status.pack.name, message: null, detail: null };
+        return structuredClone(status.packUpdate);
+      case 'copy_code_and_open': return null;
+      case 'run_operation':
+        switch (args.operation) {
+          case 'install':
+          case 'forceReinstall':
+            status.pack = latestPack;
+            status.packUpdate = { state: 'ready', version: latestPack.name, message: null, detail: null };
+            return null;
+          case 'signIn': return new Promise((resolve, reject) => {
+            completeSignIn = (name, error) => {
+              completeSignIn = undefined;
+              if (error) reject(error);
+              else {
+                status.account = { name, uuid: 'fixture', xuid: 'fixture' };
+                resolve(null);
+              }
+            };
+            window.auramFixture.finishSignIn = (name = 'FixturePlayer') => completeSignIn(name);
+            void window.__TAURI_INTERNALS__.invoke('plugin:event|emit', {
+              event: 'device-challenge', payload: { code: 'ABCD-EFGH', verificationUri: 'https://example.invalid', expiresAt: Date.now() + 600000 },
+            });
+          });
+          case 'signOut': status.account = null; return null;
+          case 'launch': status.game = { running: true, pid: 42, lastExit: null }; return null;
+          default: throw Error(`Unimplemented isolated operation: ${args.operation}`);
+        }
       case 'get_data_location': return {
         currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
         pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
