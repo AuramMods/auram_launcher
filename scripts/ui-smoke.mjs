@@ -9,7 +9,8 @@ const playwright = require(process.env.AURAM_PLAYWRIGHT || 'playwright');
 const output = resolve('.qa', process.argv[2] || 'ui-current');
 await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
-const playOnly = process.env.AURAM_PLAY_ONLY === '1';
+const scenario = process.env.AURAM_UI_SCENARIO || 'all';
+assert(['all', 'play', 'servers'].includes(scenario), `Unknown UI scenario: ${scenario}`);
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
 const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
@@ -39,7 +40,7 @@ try {
     };
     const mockSource = await readFile(new URL(import.meta.resolve('@tauri-apps/api/mocks')), 'utf8');
     const mockScript = mockSource.slice(0, mockSource.lastIndexOf('export {'));
-    const widths = playOnly ? [] : process.env.AURAM_WIDTHS?.split(',').map(Number) ?? [1100, 390];
+    const widths = scenario === 'all' ? process.env.AURAM_WIDTHS?.split(',').map(Number) ?? [1100, 390] : [];
     for (const width of widths) {
       const page = await browser.newPage({
         viewport: { width, height: width < 640 ? 500 : 760 },
@@ -160,7 +161,9 @@ try {
       await page.close();
     }
     if (!traceOnly) {
-      await verifyPlay(browser, server.resolvedUrls.local[0], mockScript, status, pack);
+      const url = server.resolvedUrls.local[0];
+      if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
+      if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
     }
   } finally {
     await browser.close();
@@ -292,6 +295,150 @@ async function verifyPlay(browser, url, mockScript, status, latestPack) {
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, 'play-calls.json'), JSON.stringify(calls, null, 2));
   await page.close();
+}
+
+async function verifyServerLifecycle(browser, url, mockScript, status) {
+  const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
+  page.setDefaultTimeout(7000);
+  const errors = [];
+  page.on('pageerror', error => errors.push(String(error)));
+  const initial = { ...status, localServers: status.localServers.slice(0, 1) };
+  await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(initial)}, { requireServerEula: true });` });
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const calls = () => page.evaluate(() => window.auramFixture.calls);
+  const lifecycle = async () => (await calls()).filter(({ cmd }) => cmd === 'manage_local_server')
+    .map(({ args: { id, action, acceptEulaFor } }) => [id, action, acceptEulaFor ?? null]);
+  const eula = page.getByRole('dialog', { name: 'Accept the Minecraft EULA?' });
+  const workshop = 'fixture-1';
+  const directory = initial.servers[1].target.directory;
+  await button('Launch Auram').waitFor();
+  await button('Servers').click();
+  await button('Start server · Workshop').click();
+  await eula.getByText(/for Workshop and continue startup/).waitFor();
+  await page.screenshot({ path: resolve(output, '390-server-eula.png'), animations: 'disabled' });
+  await eula.getByRole('link', { name: 'Minecraft EULA', exact: true }).click();
+  await eula.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await eula.waitFor({ state: 'hidden' });
+  await button('Start server · Workshop').waitFor();
+  assert.deepEqual(await lifecycle(), [[workshop, 'start', null]]);
+  await button('Start server · Workshop').click();
+  await eula.getByRole('button', { name: 'Agree', exact: true }).click();
+  const console = page.getByRole('region', { name: 'Dedicated server console' });
+  await console.getByText('Running · Auram v2.8.0', { exact: true }).waitFor();
+  await button('Open folder').click();
+  await button('Restart').click();
+  await button('Stop').click();
+  await console.getByText(/Stopped · Auram v2\.8\.0 · Fixture server stopped/).waitFor();
+  assert(await page.getByLabel('Server command').isDisabled());
+  await button('Start').click();
+  await console.getByText('Running · Auram v2.8.0', { exact: true }).waitFor();
+  await button('Stop and close Workshop').click();
+  await page.getByRole('heading', { name: 'Servers', exact: true }).waitFor();
+  await button('Start server · Workshop').waitFor();
+  assert(await button('Open console · Meadow').isVisible());
+  assert.deepEqual(await lifecycle(), [
+    [workshop, 'start', null], [workshop, 'start', null], [workshop, 'start', directory],
+    [workshop, 'restart', null], [workshop, 'stop', null], [workshop, 'start', null], [workshop, 'close', null],
+  ]);
+  const recorded = await calls();
+  assert.equal(recorded.filter(({ cmd }) => cmd === 'open_minecraft_eula').length, 1);
+  assert(recorded.some(({ cmd, args }) => cmd === 'open_server_instance' && args.id === workshop));
+  await verifyServerEditor(page);
+  assert.deepEqual(errors, []);
+  await writeFile(resolve(output, 'server-calls.json'), JSON.stringify(await calls(), null, 2));
+  await page.close();
+}
+
+async function verifyServerEditor(page) {
+  const dialog = page.getByRole('dialog');
+  const button = name => dialog.getByRole('button', { name, exact: true });
+  const add = () => page.getByRole('button', { name: 'Add server', exact: true }).click();
+  const row = name => page.getByRole('button', { name: `Open ${name}`, exact: true });
+  const close = async () => {
+    await button('Close').last().click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  await add();
+  await button('Choose').click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Fixture local');
+  await dialog.getByRole('slider', { name: 'Maximum JVM heap' }).press('ArrowRight');
+  await button('Add server').click();
+  await dialog.getByRole('heading', { name: 'Fixture local' }).waitFor();
+  await button('Full Deploy').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await row('Fixture local').click();
+  await button('Change version').click();
+  await dialog.getByRole('button', { name: /^Auram v2\.7\.0/ }).click();
+  await dialog.getByText('Target: Auram v2.7.0 · Pinned', { exact: true }).waitFor();
+  await button('Switch to v2.7.0').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await row('Fixture local').click();
+  await button('Change version').click();
+  await button('Follow client version').click();
+  await button('Deploy Update v2.8.0').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await row('Fixture local').click();
+  await dialog.getByText('Server settings', { exact: true }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Renamed fixture local');
+  await button('Save changes').click();
+  await dialog.getByRole('heading', { name: 'Renamed fixture local' }).waitFor();
+  await button('Remove from list').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await row('Renamed fixture local').waitFor({ state: 'detached' });
+
+  await add();
+  await button('SFTP').click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Fixture remote');
+  await dialog.getByLabel('Host', { exact: true }).fill('fixture.invalid');
+  await dialog.getByLabel('Port', { exact: true }).fill('2222');
+  await dialog.getByLabel('Username', { exact: true }).fill('fixture-user');
+  await dialog.getByLabel('Server root directory', { exact: true }).fill('/pack-server');
+  await dialog.getByLabel('Password', { exact: true }).fill('fixture-password');
+  await button('Add server').click();
+  await dialog.getByText(/Fixture server unavailable/).waitFor();
+  await button('Retry connection').click();
+  await dialog.getByText('SHA256:fixture', { exact: true }).waitFor();
+  assert(await button('Full Deploy').isDisabled());
+  await close();
+  const calls = () => page.evaluate(() => window.auramFixture.calls);
+  assert(!(await calls()).some(({ cmd, args }) => cmd === 'inspect_server_instance' && args.trustFingerprint));
+  await row('Fixture remote').click();
+  await button('Trust key & connect').click();
+  await button('Check version').click();
+  await dialog.getByText('Server settings', { exact: true }).click();
+  await dialog.getByLabel('Authentication', { exact: true }).selectOption('key');
+  await dialog.getByLabel('Private key path', { exact: true }).fill('/fixtures/ssh/test-key');
+  await dialog.getByLabel('Key passphrase', { exact: true }).fill('fixture-passphrase');
+  await button('Save changes').click();
+  await button('Full Deploy').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await row('Fixture remote').click();
+  await button('Remove from list').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const recorded = await calls();
+  const argsFor = name => recorded.filter(({ cmd }) => cmd === name).map(({ args }) => args);
+  const [local, renamed, remote, key] = argsFor('save_server_instance');
+  assert.deepEqual(local.input.target, { kind: 'local', directory: '/fixtures/auram/servers/new' });
+  assert.equal(local.input.memoryGib, 13);
+  assert.equal(renamed.input.name, 'Renamed fixture local');
+  assert.deepEqual(remote.input.target.connection, {
+    schema: 1, host: 'fixture.invalid', port: 2222, username: 'fixture-user', directory: '/pack-server',
+    authentication: 'password', keyPath: '', fingerprint: '',
+  });
+  assert.deepEqual(remote.secret, { password: 'fixture-password', passphrase: '' });
+  assert.equal(key.input.target.connection.authentication, 'key');
+  assert.equal(key.input.target.connection.keyPath, '/fixtures/ssh/test-key');
+  assert.deepEqual(key.secret, { password: '', passphrase: 'fixture-passphrase' });
+  assert.deepEqual(argsFor('select_server_pack_version').map(({ id, version }) => [id, version]), [
+    [renamed.input.id, 'v2.7.0'], [renamed.input.id, null],
+  ]);
+  const trust = argsFor('inspect_server_instance').filter(({ trustFingerprint }) => trustFingerprint);
+  assert.deepEqual(trust.map(({ id, trustFingerprint }) => [id, trustFingerprint]), [[key.input.id, 'SHA256:fixture']]);
+  assert.deepEqual(argsFor('deploy_server_instance').map(({ id, recoverOnly }) => [id, recoverOnly]), [
+    [renamed.input.id, false], [renamed.input.id, false], [renamed.input.id, false], [key.input.id, false],
+  ]);
+  assert.deepEqual(argsFor('remove_server_instance').map(({ id }) => id), [renamed.input.id, key.input.id]);
 }
 
 async function swipeDialog(page) {
@@ -430,12 +577,15 @@ async function measureScroll(scroller) {
   });
 }
 
-function installFixture(status, { latestPack, holdPreparation } = {}) {
+function installFixture(status, { latestPack, holdPreparation, requireServerEula } = {}) {
   const calls = [];
   window.auramFixture = { calls, status };
   let completeSignIn;
+  let nextServerId = 0;
+  let failedInspection = false;
+  const acceptedServerDirectories = new Set();
   mockIPC((cmd, args) => {
-    calls.push({ cmd, args });
+    calls.push({ cmd, args: structuredClone(args) });
     switch (cmd) {
       case 'get_status': return structuredClone(status);
       case 'cancel_operation':
@@ -494,7 +644,53 @@ function installFixture(status, { latestPack, holdPreparation } = {}) {
       case 'open_folder': return null;
       case 'cancel_server_inspection': return null;
       case 'list_pack_versions': return ['v2.8.0', 'v2.7.0', 'v2.6.0'];
-      case 'inspect_server_instance': return { version: null, hostKey: { fingerprint: 'SHA256:fixture', changed: false }, recoveryRequired: false };
+      case 'choose_server_directory': return '/fixtures/auram/servers/new';
+      case 'save_server_instance': {
+        const previous = status.servers.find(server => server.id === args.input.id);
+        const instance = { packVersion: null, knownVersion: null, checkedAt: null, lastError: null, ...previous, ...structuredClone(args.input),
+          id: previous?.id ?? `fixture-new-${++nextServerId}` };
+        status.servers = [...status.servers.filter(server => server.id !== instance.id), instance];
+        return structuredClone(instance);
+      }
+      case 'remove_server_instance':
+        status.servers = status.servers.filter(server => server.id !== args.id);
+        return null;
+      case 'select_server_pack_version':
+        status.servers.find(server => server.id === args.id).packVersion = args.version ? { name: args.version, sha: 'fixture-pin' } : null;
+        return null;
+      case 'deploy_server_instance': {
+        const instance = status.servers.find(server => server.id === args.id);
+        const target = instance.packVersion ?? status.pack;
+        instance.knownVersion = { version: target.name, commit: target.sha, minecraft: '1.20.1', forge: '47.4.0' };
+        return 'Fixture deployment complete.';
+      }
+      case 'inspect_server_instance': {
+        const instance = status.servers.find(server => server.id === args.id);
+        if (instance.target.kind === 'sftp') {
+          const connection = instance.target.connection;
+          if (connection.host === 'fixture.invalid' && !failedInspection) {
+            failedInspection = true;
+            throw Error('Fixture server unavailable');
+          }
+          if (args.trustFingerprint === 'SHA256:fixture') connection.fingerprint = args.trustFingerprint;
+          if (!connection.fingerprint) return { version: null, hostKey: { fingerprint: 'SHA256:fixture', changed: false }, recoveryRequired: false };
+        }
+        return { version: instance.knownVersion, hostKey: null, recoveryRequired: false };
+      }
+      case 'open_minecraft_eula':
+      case 'open_server_instance': return null;
+      case 'manage_local_server': {
+        const directory = status.servers.find(server => server.id === args.id).target.directory;
+        if (requireServerEula && ['start', 'restart'].includes(args.action) && !acceptedServerDirectories.has(directory)) {
+          if (args.acceptEulaFor !== directory) return { status: 'eulaRequired', directory };
+          acceptedServerDirectories.add(directory);
+        }
+        status.localServers = status.localServers.filter(server => server.id !== args.id);
+        if (args.action !== 'close') status.localServers.push(args.action === 'stop'
+          ? { id: args.id, state: 'stopped', exit: 'Fixture server stopped' }
+          : { id: args.id, state: 'running', exit: null });
+        return { status: 'done' };
+      }
       case 'local_server_console': return Array.from({ length: args.after ? 1 : 75 }, (_, index) => ({
         id: args.after + index + 1, source: index === 3 ? 'stderr' : 'stdout', text: `[Server thread/INFO] Auram fixture output ${args.after + index + 1}`,
       }));
@@ -502,4 +698,7 @@ function installFixture(status, { latestPack, holdPreparation } = {}) {
       default: throw Error(`Unimplemented isolated command: ${cmd}`);
     }
   }, { shouldMockEvents: true });
+  const invoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = (cmd, args, options) => invoke(cmd,
+    cmd === 'plugin:event|unlisten' ? { ...args, id: args.eventId } : args, options);
 }
