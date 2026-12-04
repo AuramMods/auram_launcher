@@ -72,28 +72,26 @@
   position:absolute;
   z-index:-1;
   inset:0;
-  background:var(--background);
+  background:var(--edge-surface,var(--background));
   pointer-events:none;
 }
 .edge-glass--down {
   --edge-direction:to bottom;
-  background:linear-gradient(to bottom, var(--background) calc(100% - 12px), transparent);
+  background:linear-gradient(to bottom, var(--edge-surface,var(--background)) calc(100% - 12px), transparent);
 }
 .edge-glass--up { --edge-direction:to top; }
 .edge-glass > i { position:absolute; inset:0; display:none; }
-.sidebar-nav > .edge-glass { display:none; }
+:is(.sidebar-nav,.dialog-pinned-header,.dialog-pinned-footer) > .edge-glass { display:none; }
 
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
-  [data-scrolled] .view-header > .edge-glass,
-  [data-scrolled] .server-console-header > .edge-glass,
-  [data-scroll-ahead] .activity-bar > .edge-glass,
-  [data-scroll-ahead] .sidebar-nav > .edge-glass {
+  [data-scrolled] :is(.view-header,.server-console-header,.dialog-pinned-header) > .edge-glass,
+  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav,.dialog-pinned-footer) > .edge-glass {
     background:none;
   }
-  [data-scrolled] :is(.view-header,.server-console-header) > .edge-glass { bottom:calc(-1 * var(--edge-fade)); }
-  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav) > .edge-glass { top:calc(-1 * var(--edge-fade)); }
-  [data-scrolled] :is(.view-header,.server-console-header) > .edge-glass > i,
-  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav) > .edge-glass > i {
+  [data-scrolled] :is(.view-header,.server-console-header,.dialog-pinned-header) > .edge-glass { bottom:calc(-1 * var(--edge-fade)); }
+  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav,.dialog-pinned-footer) > .edge-glass { top:calc(-1 * var(--edge-fade)); }
+  [data-scrolled] :is(.view-header,.server-console-header,.dialog-pinned-header) > .edge-glass > i,
+  [data-scroll-ahead] :is(.activity-bar,.sidebar-nav,.dialog-pinned-footer) > .edge-glass > i {
     display:block;
     -webkit-backdrop-filter:blur(var(--strength));
     backdrop-filter:blur(var(--strength));
@@ -105,7 +103,7 @@
     --strength:14px;
     --reach:37px;
     --end:16px;
-    background:linear-gradient(var(--edge-direction), var(--edge-tint,var(--background)), var(--edge-tint-end,color-mix(in srgb,var(--background) 80%,transparent)) calc(100% - 20px));
+    background:linear-gradient(var(--edge-direction), var(--edge-tint,var(--edge-surface,var(--background))), var(--edge-tint-end,color-mix(in srgb,var(--edge-surface,var(--background)) 80%,transparent)) calc(100% - 20px));
   }
 }
 

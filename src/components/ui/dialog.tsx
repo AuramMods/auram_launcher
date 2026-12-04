@@ -4,7 +4,8 @@ import { Dialog as DialogPrimitive } from "radix-ui"
 
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
-import { bindDialogViewport, bindFlyoutSwipe } from "./dialog-flyout"
+import { EdgeGlass } from "../scroll-edge"
+import { bindDialogViewport, bindFlyoutEdges, bindFlyoutSwipe } from "./dialog-flyout"
 
 function Dialog({
   ...props
@@ -51,6 +52,7 @@ function DialogContent({
   children,
   showCloseButton = true,
   dismissOnOutside = true,
+  pinned,
   returnFocusRef,
   onOpenAutoFocus,
   onCloseAutoFocus,
@@ -59,25 +61,39 @@ function DialogContent({
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
   dismissOnOutside?: boolean
+  pinned?: { header: React.ReactNode; footer: React.ReactNode }
   returnFocusRef?: React.RefObject<HTMLElement | null>
 }) {
   const opener = React.useRef<HTMLElement | null>(null)
   const swipeClose = React.useRef<HTMLButtonElement>(null)
-  const bindSwipe = React.useCallback((panel: HTMLDivElement | null) => {
-    if (panel && dismissOnOutside && showCloseButton) return bindFlyoutSwipe(panel, () => swipeClose.current?.click())
-  }, [dismissOnOutside, showCloseButton])
+  const pinEdges = pinned !== undefined
+  const bindPanel = React.useCallback((panel: HTMLDivElement | null) => {
+    if (!panel) return
+    const stopEdges = pinEdges ? bindFlyoutEdges(panel) : undefined
+    const stopSwipe = dismissOnOutside && showCloseButton ? bindFlyoutSwipe(panel, () => swipeClose.current?.click()) : undefined
+    return () => { stopEdges?.(); stopSwipe?.() }
+  }, [dismissOnOutside, showCloseButton, pinEdges])
+  const close = showCloseButton && (
+    <DialogPrimitive.Close data-slot="dialog-close" asChild>
+      <Button ref={swipeClose} variant="ghost" className="absolute top-3 right-3" size="icon-sm">
+        <XIcon />
+        <span className="sr-only">Close</span>
+      </Button>
+    </DialogPrimitive.Close>
+  )
   return (
     <DialogPortal>
       <DialogOverlay />
       <div ref={bindDialogViewport} data-slot="dialog-positioner" className="dialog-positioner pointer-events-none fixed inset-0 z-50 grid place-items-center p-4">
         <DialogPrimitive.Content
-          ref={bindSwipe}
+          ref={bindPanel}
           data-slot="dialog-content"
           className={cn(
             "dialog-panel pointer-events-auto relative grid w-full min-w-0 gap-5 overflow-y-auto overscroll-contain rounded-2xl bg-popover p-6 text-sm text-popover-foreground outline-none sm:max-w-sm",
             className
           )}
           {...props}
+          data-pinned-layout={pinEdges || undefined}
           data-swipe-dismissible={(dismissOnOutside && showCloseButton) || undefined}
           onInteractOutside={event => {
             onInteractOutside?.(event)
@@ -96,21 +112,12 @@ function DialogContent({
             }
           }}
         >
-          {children}
-          {showCloseButton && (
-            <DialogPrimitive.Close data-slot="dialog-close" asChild>
-              <Button
-                ref={swipeClose}
-                variant="ghost"
-                className="absolute top-3 right-3"
-                size="icon-sm"
-              >
-                <XIcon
-                />
-                <span className="sr-only">Close</span>
-              </Button>
-            </DialogPrimitive.Close>
-          )}
+          {pinned ? <div className="dialog-pinned-flow">
+            <div className="dialog-pinned-header"><EdgeGlass />{pinned.header}</div>
+            <div className="dialog-pinned-body">{children}</div>
+            <div className="dialog-pinned-footer"><EdgeGlass direction="up" />{pinned.footer}</div>
+            {close}
+          </div> : <>{children}{close}</>}
         </DialogPrimitive.Content>
       </div>
     </DialogPortal>

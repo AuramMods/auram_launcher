@@ -16,6 +16,46 @@ export function bindDialogViewport(positioner: HTMLDivElement | null) {
   }
 }
 
+export function bindFlyoutEdges(panel: HTMLDivElement) {
+  const flow = panel.querySelector<HTMLElement>('.dialog-pinned-flow')
+  const header = flow?.querySelector<HTMLElement>(':scope > .dialog-pinned-header')
+  const footer = flow?.querySelector<HTMLElement>(':scope > .dialog-pinned-footer')
+  const body = flow?.querySelector<HTMLElement>(':scope > .dialog-pinned-body')
+  if (!flow || !header || !footer || !body) return
+
+  const syncEdges = () => writeScrollEdges(panel, panel)
+  const syncLayout = () => {
+    const top = header.offsetHeight
+    const bottom = footer.offsetHeight
+    panel.style.setProperty('--dialog-header-height', `${top}px`)
+    panel.style.setProperty('--dialog-footer-height', `${bottom}px`)
+    panel.toggleAttribute('data-pin-edges', top > 0 && panel.clientHeight - top - bottom >= 96)
+    syncEdges()
+  }
+  const keepFocusVisible = (event: FocusEvent) => {
+    const target = event.target
+    if (!panel.hasAttribute('data-pin-edges') || !(target instanceof HTMLElement) || !body.contains(target)) return
+    const targetBox = target.getBoundingClientRect()
+    const top = header.getBoundingClientRect().bottom + 8
+    const bottom = footer.getBoundingClientRect().top - 8
+    if (targetBox.top < top) panel.scrollTop -= top - targetBox.top
+    else if (targetBox.bottom > bottom) panel.scrollTop += targetBox.bottom - bottom
+  }
+  const observer = new ResizeObserver(syncLayout)
+  for (const element of [panel, flow, header, footer]) observer.observe(element)
+  panel.addEventListener('scroll', syncEdges, { passive: true })
+  panel.addEventListener('focusin', keepFocusVisible)
+  syncLayout()
+  return () => {
+    observer.disconnect()
+    panel.removeEventListener('scroll', syncEdges)
+    panel.removeEventListener('focusin', keepFocusVisible)
+    for (const attribute of ['data-pin-edges', 'data-scrolled', 'data-scroll-ahead']) panel.removeAttribute(attribute)
+    panel.style.removeProperty('--dialog-header-height')
+    panel.style.removeProperty('--dialog-footer-height')
+  }
+}
+
 type Swipe = {
   startX: number
   startY: number
@@ -89,3 +129,4 @@ export function bindFlyoutSwipe(panel: HTMLDivElement, dismiss: () => void) {
     panel.removeEventListener('touchcancel', reset)
   }
 }
+import { writeScrollEdges } from '../scroll-edge'

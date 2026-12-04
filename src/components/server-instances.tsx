@@ -165,7 +165,15 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
           </Button>}
         {!primary.current&&<Button className="server-deploy" variant="ghost" disabled={disabled||clientRunning||serverActive(server.id)||!deploymentTarget} onClick={event=>void deploy(server,false,event.currentTarget)} aria-label={`${primary.label} · ${server.name}`}><ArrowUpFromLine/>{primary.label}</Button>}</div></li>;
     })}</ul>}
-    <Dialog open={open} onOpenChange={close}><DialogContent className="server-dialog sm:max-w-xl" dismissOnOutside={false} returnFocusRef={editorTrigger}><DialogHeader><DialogTitle>{draft.id?draft.name:'Add server'}</DialogTitle><DialogDescription>{draft.id?'Manage this server and its deployment.':'Choose where to create or update an Auram server.'}</DialogDescription></DialogHeader>
+    <Dialog open={open} onOpenChange={close}><DialogContent className="server-dialog sm:max-w-xl" dismissOnOutside={false} returnFocusRef={editorTrigger} pinned={{
+      header:<DialogHeader><DialogTitle>{draft.id?draft.name:'Add server'}</DialogTitle><DialogDescription>{draft.id?'Manage this server and its deployment.':'Choose where to create or update an Auram server.'}</DialogDescription></DialogHeader>,
+      footer:<DialogFooter><Button variant="ghost" onClick={()=>close(false)}>Close</Button>{!draft.id?<Button disabled={disabled||!canSave} onClick={()=>void save()}><Plus/>Add server</Button>:<>{dirty&&<Button variant="outline" disabled={disabled||!canSave} onClick={()=>void save()}>Save changes</Button>}<Button disabled={disabled||clientRunning||savedActive||dirty||!!detailError||!!inspection?.hostKey||!inspection||(!recover&&(!destinationVersion||action.current))} onClick={()=>{if(saved)void deploy(saved,recover);}}><ArrowUpFromLine/>{recover?'Recover deployment':action.label}</Button>
+        {saved?.target.kind==='local'&&(version||savedActive)&&
+          <Button variant={action.current?'default':'outline'} disabled={disabled||dirty||recover||!!detailError} onClick={()=>startOrOpen(saved)}>
+            {savedActive?<><Terminal/>Open console</>:<><Play/>Start server</>}
+          </Button>}
+      </>}</DialogFooter>,
+    }}>
       <div className="server-dialog-body">
         {!draft.id&&<div className="server-types" role="group" aria-label="Server location"><Button variant={draft.target.kind==='local'?'secondary':'outline'} aria-pressed={draft.target.kind==='local'} disabled={disabled} onClick={()=>edit(newDraft())}><HardDrive/>Local directory</Button><Button variant={draft.target.kind==='sftp'?'secondary':'outline'} aria-pressed={draft.target.kind==='sftp'} disabled={disabled} onClick={()=>edit({id:null,name:'SFTP server',target:{kind:'sftp',connection:emptyConnection()},memoryGib:minimumServerMemory})}><Wifi/>SFTP</Button></div>}
         {draft.id&&<div className="server-version-card" aria-live="polite"><span>CURRENT SERVER VERSION</span><strong>{pending?<><LoaderCircle className="animate-spin" size={17}/>Checking server…</>:version?`Auram ${version.version}`:'Unknown version'}</strong><p>{pending?'Reading auram.json from this destination…':dirty?'Save changes to check this destination.':detailError?'Version check failed. The last known version is shown above.':inspection&&!inspection.hostKey?(inspection.version?'Read from the server’s auram.json.':'No recognized auram.json found. A full deploy will replace the pack directories.'):'The version has not been checked yet.'}</p></div>}
@@ -203,12 +211,6 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
         </div></details>
         {draft.id&&<><p className="sftp-help">Stop the server before deploying. {draft.target.kind==='sftp'?'Only mods, scripts, config and kubejs are synced. Worlds, properties and runtime files stay on the host.':'Java 17, Forge and start scripts are prepared automatically. Worlds, properties and access lists are preserved.'} If there’s no usable changelist route, the four pack directories are replaced with backups.</p>{recover&&<p className="sftp-help">An interrupted or active deployment owns the server lock. Recover only after the other deployment has stopped.</p>}<div className="server-detail-actions">{draft.target.kind==='local'&&<Button variant="outline" size="sm" disabled={disabled} onClick={()=>void invoke('open_server_instance',{id:draft.id}).catch(error=>setDetailError(String(error)))}><FolderOpen/>Open folder</Button>}<Button variant="ghost" size="sm" disabled={disabled||dirty} onClick={()=>void inspect(draft.id!)}><RefreshCw/>Check version</Button><Button variant="ghost" size="sm" disabled={disabled||savedActive} onClick={()=>void remove()}><Trash2/>Remove from list</Button></div><p className="server-remove-note">Removing a saved server leaves its files in place.</p></>}
       </div>
-      <DialogFooter><Button variant="ghost" onClick={()=>close(false)}>Close</Button>{!draft.id?<Button disabled={disabled||!canSave} onClick={()=>void save()}><Plus/>Add server</Button>:<>{dirty&&<Button variant="outline" disabled={disabled||!canSave} onClick={()=>void save()}>Save changes</Button>}<Button disabled={disabled||clientRunning||savedActive||dirty||!!detailError||!!inspection?.hostKey||!inspection||(!recover&&(!destinationVersion||action.current))} onClick={()=>{if(saved)void deploy(saved,recover);}}><ArrowUpFromLine/>{recover?'Recover deployment':action.label}</Button>
-        {saved?.target.kind==='local'&&(version||savedActive)&&
-          <Button variant={action.current?'default':'outline'} disabled={disabled||dirty||recover||!!detailError} onClick={()=>startOrOpen(saved)}>
-            {savedActive?<><Terminal/>Open console</>:<><Play/>Start server</>}
-          </Button>}
-      </>}</DialogFooter>
     </DialogContent></Dialog>
   </>;
 }

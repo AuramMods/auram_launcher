@@ -131,6 +131,7 @@
 .dialog-overlay[data-state=open],.dialog-panel[data-state=open]{animation:fade-in var(--motion-enter) var(--ease-out-expo) both}
 .dialog-positioner{grid-template-rows:minmax(0,1fr)}
 .dialog-panel{max-height:100%}
+:is(.dialog-pinned-flow,.dialog-pinned-header,.dialog-pinned-body,.dialog-pinned-footer){display:contents}
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 @keyframes flyout-in{from{opacity:0;transform:translateY(28px)}to{opacity:1;transform:translateY(0)}}
 
@@ -150,5 +151,22 @@
   .dialog-panel [data-slot=dialog-close],.dialog-panel [data-slot=dialog-footer] button{min-height:44px}
   .dialog-panel [data-slot=dialog-close]{min-width:44px}
   .dialog-panel :is(input,textarea,select){font-size:16px}
+  .dialog-panel[data-pinned-layout]{padding:0;display:block}
+  .dialog-pinned-flow{display:grid;grid-template-columns:minmax(0,1fr)}
+  .dialog-pinned-header{display:block;grid-area:1/1;padding:20px 20px 12px}
+  .dialog-pinned-body{display:grid;min-width:0;gap:20px;padding:8px 20px}
+  .dialog-pinned-footer{display:block;padding:12px 20px calc(20px + env(safe-area-inset-bottom))}
+  .dialog-panel[data-pin-edges]{scroll-padding-block:calc(var(--dialog-header-height) + 8px) calc(var(--dialog-footer-height) + 8px)}
+  [data-pin-edges] :is(.dialog-pinned-header,.dialog-pinned-footer){position:sticky;isolation:isolate}
+  [data-pin-edges] .dialog-pinned-header{top:0;z-index:3}
+  [data-pin-edges] .dialog-pinned-footer{bottom:0;z-index:2}
+  [data-pin-edges] :is(.dialog-pinned-header,.dialog-pinned-footer) > .edge-glass{
+    --edge-surface:var(--popover);
+    --edge-tint:color-mix(in srgb,var(--popover) 88%,transparent);
+    --edge-tint-end:color-mix(in srgb,var(--popover) 66%,transparent);
+    display:block;
+  }
+  [data-pin-edges]:not([data-scrolled]) .dialog-pinned-header > .edge-glass{background:var(--popover)}
+  [data-pin-edges] .dialog-pinned-flow > [data-slot=dialog-close]{position:sticky;grid-area:1/1;align-self:start;justify-self:end;inset:8px auto auto;margin:8px 8px 0 0;z-index:4}
   .notifications{top:calc(12px + env(safe-area-inset-top));right:12px;width:min(360px,calc(100vw - 24px))}
 }

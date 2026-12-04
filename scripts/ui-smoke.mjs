@@ -396,6 +396,41 @@ async function verifyServerEditor(page) {
 
   await add();
   await button('SFTP').click();
+  await dialog.evaluate(panel => panel.scrollTop = 0);
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('[data-pin-edges]');
+    return panel?.hasAttribute('data-scroll-ahead') && !panel.hasAttribute('data-scrolled');
+  });
+  const sampleEdges = () => dialog.evaluate(panel => {
+    const header = panel.querySelector('.dialog-pinned-header');
+    const footer = panel.querySelector('.dialog-pinned-footer');
+    const box = panel.getBoundingClientRect();
+    return {
+      headerPinned: Math.abs(header.getBoundingClientRect().top - box.top) < 2,
+      footerPinned: Math.abs(footer.getBoundingClientRect().bottom - box.bottom) < 2,
+      headerFeather: getComputedStyle(header.querySelector('.edge-glass')).bottom === '-18px',
+      footerFeather: getComputedStyle(footer.querySelector('.edge-glass')).top === '-18px',
+    };
+  });
+  assert.deepEqual(await sampleEdges(), { headerPinned: true, footerPinned: true, headerFeather: false, footerFeather: true });
+  await dialog.evaluate(panel => panel.scrollTop = (panel.scrollHeight - panel.clientHeight) / 2);
+  await page.waitForFunction(() => document.querySelector('[data-pin-edges][data-scrolled][data-scroll-ahead]'));
+  assert.deepEqual(await sampleEdges(), { headerPinned: true, footerPinned: true, headerFeather: true, footerFeather: true });
+  await page.screenshot({ path: resolve(output, '390-server-flyout-middle.png'), animations: 'disabled' });
+  await dialog.evaluate(panel => panel.scrollTop = panel.scrollHeight);
+  await page.waitForFunction(() => document.querySelector('[data-pin-edges][data-scrolled]:not([data-scroll-ahead])'));
+  assert.deepEqual(await sampleEdges(), { headerPinned: true, footerPinned: true, headerFeather: true, footerFeather: false });
+  await dialog.getByLabel('Name', { exact: true }).focus();
+  assert(await dialog.getByLabel('Name', { exact: true }).evaluate(field => {
+    const value = field.getBoundingClientRect();
+    return document.elementFromPoint(value.x + value.width / 2, value.y + value.height / 2) === field;
+  }));
+  await page.setViewportSize({ width: 640, height: 500 });
+  await page.waitForFunction(() => document.querySelector('[data-pinned-layout]:not([data-pin-edges])'));
+  await page.setViewportSize({ width: 390, height: 188 });
+  await page.waitForFunction(() => document.querySelector('[data-pinned-layout]:not([data-pin-edges])'));
+  await page.setViewportSize({ width: 390, height: 500 });
+  await page.waitForFunction(() => document.querySelector('[data-pin-edges]'));
   await dialog.getByLabel('Name', { exact: true }).fill('Fixture remote');
   await dialog.getByLabel('Host', { exact: true }).fill('fixture.invalid');
   await dialog.getByLabel('Port', { exact: true }).fill('2222');
