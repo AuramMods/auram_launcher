@@ -133,18 +133,34 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
   const recover=!!inspection?.recoveryRequired;
   const canSave=!!draft.name.trim()&&(draft.target.kind==='local'?!!draft.target.directory:!!draft.target.connection.host&&!!draft.target.connection.username);
   return <>
-    <header className="page-heading view-header server-heading"><EdgeGlass/><div><h1>Servers</h1><p>Deploy Auram to a local folder or an SFTP server.</p></div><Button onClick={add} disabled={disabled} aria-label="Add server"><Plus/>Add server</Button></header>
-    {servers.length===0?<div className="servers-empty"><Server/><h2>No servers yet</h2><p>Add a local directory or connect your hosted server over SFTP.</p><Button variant="outline" onClick={add} disabled={disabled}><Plus/>Add your first server</Button></div>:<ul className="server-list" aria-label="Saved servers">{servers.map(server=>{
+    <header className="page-heading view-header server-heading"><EdgeGlass/><h1>Servers</h1><Button onClick={add} disabled={disabled}><Plus/>Add server</Button></header>
+    {servers.length===0?<div className="servers-empty"><Server aria-hidden="true"/><h2>No servers yet</h2><p>Add a local folder or connect a hosted server over SFTP.</p></div>:<ul className="server-list" aria-label="Saved servers">{servers.map(server=>{
       const deploymentTarget=server.packVersion??targetVersion;
       const primary=deploymentAction(server.knownVersion,deploymentTarget);
       const Icon=server.target.kind==='local'?HardDrive:Wifi;
-      return <li className="server-row" key={server.id}><button className="server-open" onClick={()=>details(server)} disabled={disabled} aria-label={`Open ${server.name}`}><span className="server-icon"><Icon size={20}/></span><span className="server-identity"><strong>{server.name}</strong><span className="server-address">{serverAddress(server.target)}</span><span className="server-version">{server.knownVersion?`Auram ${server.knownVersion.version}`:'Unknown version'}{server.packVersion&&` · Pinned to ${server.packVersion.name}`}{server.lastError&&<span className="server-check-error"> · Last check failed</span>}</span></span></button><div className="server-row-actions">
+      const process=localServers.get(server.id)?.state;
+      const address=serverAddress(server.target);
+      return <li className="server-row" key={server.id}>
+        <button className="server-open" onClick={()=>details(server)} disabled={disabled} aria-label={`Open ${server.name}`}>
+          <span className="server-icon" aria-hidden="true"><Icon size={18}/></span>
+          <span className="server-identity">
+            <strong>{server.name}</strong>
+            <span className="server-address" title={address}>{server.target.kind==='local'?'Local':'SFTP'} · {address}</span>
+            <span className="server-version">
+              {server.knownVersion?`Auram ${server.knownVersion.version}`:'Version unknown'}
+              {server.packVersion&&` · Pinned to ${server.packVersion.name}`}
+              {process==='running'&&<span className="server-running"> · Running</span>}
+              {process==='stopping'&&' · Stopping'}
+              {server.lastError&&<span className="server-check-error"> · Last check failed</span>}
+            </span>
+          </span>
+        </button><div className="server-row-actions">
         {server.target.kind==='local'&&(server.knownVersion||serverActive(server.id))&&
-          <Button variant={primary.current?'default':'outline'} disabled={disabled&&!serverActive(server.id)} onClick={()=>startOrOpen(server)}
+          <Button variant="secondary" disabled={disabled&&!serverActive(server.id)} onClick={()=>startOrOpen(server)}
             aria-label={`${serverActive(server.id)?'Open console':'Start server'} · ${server.name}`}>
             {serverActive(server.id)?<><Terminal/>Console</>:<><Play/>Start server</>}
           </Button>}
-        <Button className="server-deploy" variant={primary.current?'outline':'default'} disabled={disabled||clientRunning||serverActive(server.id)||!deploymentTarget||primary.current} onClick={()=>void deploy(server)} aria-label={`${primary.label} · ${server.name}`}><ArrowUpFromLine/>{primary.label}</Button></div></li>;
+        {!primary.current&&<Button className="server-deploy" variant="ghost" disabled={disabled||clientRunning||serverActive(server.id)||!deploymentTarget} onClick={()=>void deploy(server)} aria-label={`${primary.label} · ${server.name}`}><ArrowUpFromLine/>{primary.label}</Button>}</div></li>;
     })}</ul>}
     <Dialog open={open} onOpenChange={close}><DialogContent className="server-dialog sm:max-w-xl" dismissOnOutside={false}><DialogHeader><DialogTitle>{draft.id?draft.name:'Add server'}</DialogTitle><DialogDescription>{draft.id?'Manage this server and its deployment.':'Choose where to create or update an Auram server.'}</DialogDescription></DialogHeader>
       <div className="server-dialog-body">

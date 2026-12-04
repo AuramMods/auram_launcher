@@ -35,6 +35,43 @@
 .installation .reinstall-action, .installation .reinstall-action svg { color:var(--destructive); }
 .installation .reinstall-action { margin-top:13px; }
 
+.server-heading { align-items:center; }
+.servers-empty { min-height:200px; padding:24px 0; border:0; align-items:flex-start; text-align:left; }
+.servers-empty > svg { margin-bottom:9px; color:var(--muted-foreground); }
+.server-list { gap:6px; }
+.server-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; padding:0; border:0; background:none; }
+.server-open { padding:12px 8px; gap:11px; align-items:flex-start; border-radius:var(--radius); }
+.server-open:disabled { cursor:default; }
+.server-icon { width:29px; height:30px; border:0; background:none; color:var(--muted-foreground); }
+.server-identity { gap:3px; }
+.server-identity strong { font-size:15px; font-weight:600; overflow-wrap:anywhere; }
+.server-address, .server-version { font-size:12px; color:var(--muted-foreground); }
+.server-check-error { color:var(--warning-color); }
+.server-running { color:var(--success-color); }
+.server-row-actions { gap:6px; margin:0; }
+.server-row-actions button { min-height:34px; }
+.server-version-card { border:0; background:var(--muted); }
+.server-version-card p, .server-remove-note { color:var(--muted-foreground); }
+.server-configuration summary { color:var(--foreground); }
+.server-dialog-error { border:0; background:var(--muted); color:var(--destructive); }
+.sftp-select { background:var(--background); color:var(--foreground); }
+
+.server-console { position:relative; --console-inset:var(--gutter); }
+.server-console-header { position:absolute; inset:0 0 auto; isolation:isolate; z-index:5; padding-block:14px 10px; }
+.server-console-header > div:nth-of-type(1) { min-width:0; overflow-wrap:anywhere; }
+.server-console-header p { font-size:12px; }
+.server-console-header .server-console-actions { max-width:100%; }
+.server-console-output { padding-top:calc(var(--console-header-height, 78px) + 8px); scroll-padding-top:calc(var(--console-header-height, 78px) + 8px); }
+.server-console-command { padding-block:12px; }
+.server-console-command input { min-height:34px; }
+.server-console-error { max-height:72px; overflow:auto; }
+
+@media (max-width:820px) {
+  .server-row { grid-template-columns:minmax(0,1fr); gap:0; }
+  .server-row-actions { margin:0 0 9px 48px; }
+  .server-row-actions:empty { display:none; }
+}
+
 @media (max-width:639px) {
   .pack-panel { padding-block:22px 14px; }
   .pack-symbol { margin-bottom:5px; }
@@ -43,4 +80,13 @@
   .pack-heading h1 { font-size:clamp(58px, 14vw, 76px); }
   .pack-footer { margin-top:17px; }
   .installation { margin-top:14px; }
+  .server-console-header { padding-block:9px 8px; gap:6px; }
+  .server-console-name { font-size:21px; }
+  .server-console-command { padding-block:7px; }
+}
+
+@media (hover:hover) and (pointer:fine) {
+  .server-row:hover { background:none; box-shadow:none; }
+  .server-open:not(:disabled):hover { background:var(--muted); }
+  .server-open:not(:disabled):active { background:var(--selection-fill); }
 }

@@ -1,4 +1,5 @@
 import React from 'react';
+import {EdgeGlass, useScrollEdges} from './scroll-edge';
 import { invoke } from '@tauri-apps/api/core';
 import { ChevronRight, FolderOpen, Play, RotateCcw, Square } from 'lucide-react';
 import { Button } from './ui/button';
@@ -22,6 +23,22 @@ export function ServerConsole({server,status,pending,busy,error,onControl,onOpen
   const [commandError,setCommandError]=React.useState('');
   const [sending,setSending]=React.useState(false);
   const output=React.useRef<HTMLDivElement>(null);
+  const surface=React.useRef<HTMLElement>(null);
+  const bindEdges=useScrollEdges(surface);
+  const bindOutput=React.useCallback((node:HTMLDivElement|null)=>{
+    output.current=node;
+    const cleanup=bindEdges(node);
+    return ()=>{cleanup?.();output.current=null;};
+  },[bindEdges]);
+  const bindHeader=React.useCallback((header:HTMLElement|null)=>{
+    const node=header?.parentElement;
+    if(!header||!node)return;
+    const sync=()=>node.style.setProperty('--console-header-height',`${header.offsetHeight}px`);
+    const observer=new ResizeObserver(sync);
+    observer.observe(header);
+    sync();
+    return ()=>observer.disconnect();
+  },[]);
   const follow=React.useRef(true);
   const logSize=React.useRef({width:0,height:0});
   const cursor=React.useRef(0);
@@ -82,8 +99,8 @@ export function ServerConsole({server,status,pending,busy,error,onControl,onOpen
     }
   }
 
-  return <section className="server-console" aria-label="Dedicated server console">
-    <header className="server-console-header">
+  return <section ref={surface} className="server-console" aria-label="Dedicated server console">
+    <header ref={bindHeader} className="server-console-header"><EdgeGlass/>
       <div><h1 className="server-console-name">{server.name}</h1>
         <p aria-live="polite">{state}{server.knownVersion?` · Auram ${server.knownVersion.version}`:''}{status?.exit&&!pending?` · ${status.exit}`:''}</p>
       </div>
@@ -95,13 +112,13 @@ export function ServerConsole({server,status,pending,busy,error,onControl,onOpen
       </div>
     </header>
     {error&&<p className="server-console-error" role="alert">{error}</p>}
-    <div className="server-console-output" ref={output} role="log" aria-label="Server output" aria-live="off" tabIndex={0} onScroll={event=>{
+    <div className="server-console-output" ref={bindOutput} role="log" aria-label="Server output" aria-live="off" tabIndex={0} onScroll={event=>{
       const node=event.currentTarget;
       // A viewport change can fire a scroll event before the resize observer runs.
       if(node.clientWidth!==logSize.current.width||node.clientHeight!==logSize.current.height)return;
       follow.current=node.scrollHeight-node.scrollTop-node.clientHeight<24;
     }}>
-      {lines.length?lines.map(line=><div className={`server-console-line ${line.source}`} key={line.id}>{line.text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,'')}</div>):<p>{pending==='start'?'Preparing Java and starting the server…':'Server output will appear here.'}</p>}
+      <div>{lines.length?lines.map(line=><div className={`server-console-line ${line.source}`} key={line.id}>{line.text.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g,'')}</div>):<p>{pending==='start'?'Preparing Java and starting the server…':'Server output will appear here.'}</p>}</div>
     </div>
     {(commandError||consoleError)&&<p className="server-console-error" role="alert">{commandError||consoleError}</p>}
     <form className="server-console-command" onSubmit={send}>

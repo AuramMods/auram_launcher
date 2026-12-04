@@ -129,12 +129,13 @@
     padding-bottom:var(--tab-bar-height);
   }
   .sidebar { padding:calc(10px + env(safe-area-inset-top)) var(--gutter) 4px; gap:3px 12px; }
-  .brand { padding:0; }
+  .brand { grid-area:1/1; padding:0; }
+  .sidebar-bottom { grid-area:1/2; }
   .sidebar-nav { isolation:isolate; background:none; gap:3px; padding-inline:var(--gutter); }
   .sidebar-nav > .edge-glass { display:block; }
   .nav-item { margin:0; }
   .nav-item.selected { background:none; }
-  .sidebar-consoles { display:flex; flex-wrap:nowrap; max-height:none; gap:4px; margin:0 -3px; padding:2px 3px; }
+  .sidebar-consoles { grid-row:2; display:flex; flex-wrap:nowrap; max-height:none; gap:4px; margin:0 -3px; padding:2px 3px; }
   .nav-console { flex:0 0 auto; max-width:min(70%, 225px); }
   .view-content { padding-bottom:24px; }
   .view-content[data-view='play'] { padding-top:12px; }
