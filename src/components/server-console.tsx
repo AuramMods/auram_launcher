@@ -34,10 +34,14 @@ export function ServerConsole({server,status,pending,busy,error,onControl,onOpen
     const node=header?.parentElement;
     if(!header||!node)return;
     const sync=()=>node.style.setProperty('--console-header-height',`${header.offsetHeight}px`);
-    const observer=new ResizeObserver(sync);
+    let frame=0;
+    const observer=new ResizeObserver(()=>{
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(sync);
+    });
     observer.observe(header);
     sync();
-    return ()=>observer.disconnect();
+    return ()=>{observer.disconnect();cancelAnimationFrame(frame);};
   },[]);
   const follow=React.useRef(true);
   const logSize=React.useRef({width:0,height:0});

@@ -233,7 +233,7 @@ function App() {
               onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>}
             {status?.game.lastExit&&!running&&<p className="last-exit">{status.game.lastExit}</p>}
           </section>
-          <section className="installation" aria-labelledby="installation-title">
+          <section className="installation enter-section" aria-labelledby="installation-title">
             <h2 id="installation-title">Your installation</h2>
             <p>Pack updates and repair preserve your worlds.</p>
             <div className="installation-list">
@@ -254,7 +254,7 @@ function App() {
           onOpenFolder={()=>void action('open_server_instance',{id:consoleServer.id})}/>}
         {tab==='settings'&&<>
           <header className="page-heading view-header"><EdgeGlass/><h1>Settings</h1></header>
-          <div className="settings-sections">
+          <div className="settings-sections enter-sequence">
             <section className="settings-section settings-inline" aria-labelledby="appearance-title">
               <h2 id="appearance-title">Appearance</h2><AppearanceControl/>
             </section>

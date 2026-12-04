@@ -134,7 +134,7 @@ export function ServerInstances({servers,targetVersion,busy,clientRunning,localS
   const canSave=!!draft.name.trim()&&(draft.target.kind==='local'?!!draft.target.directory:!!draft.target.connection.host&&!!draft.target.connection.username);
   return <>
     <header className="page-heading view-header server-heading"><EdgeGlass/><h1>Servers</h1><Button onClick={add} disabled={disabled}><Plus/>Add server</Button></header>
-    {servers.length===0?<div className="servers-empty"><Server aria-hidden="true"/><h2>No servers yet</h2><p>Add a local folder or connect a hosted server over SFTP.</p></div>:<ul className="server-list" aria-label="Saved servers">{servers.map(server=>{
+    {servers.length===0?<div className="servers-empty enter-section"><Server aria-hidden="true"/><h2>No servers yet</h2><p>Add a local folder or connect a hosted server over SFTP.</p></div>:<ul className="server-list enter-sequence" aria-label="Saved servers">{servers.map(server=>{
       const deploymentTarget=server.packVersion??targetVersion;
       const primary=deploymentAction(server.knownVersion,deploymentTarget);
       const Icon=server.target.kind==='local'?HardDrive:Wifi;

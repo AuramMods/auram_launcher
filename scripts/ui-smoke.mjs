@@ -8,11 +8,14 @@ const require = createRequire(import.meta.url);
 const playwright = require(process.env.AURAM_PLAYWRIGHT || 'playwright');
 const output = resolve('.qa', process.argv[2] || 'ui-current');
 await mkdir(output, { recursive: true });
-const server = await createServer({ server: { port: 0, hmr: false } });
+const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
+const root = resolve(process.env.AURAM_UI_ROOT || '.');
+const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
 try {
-  const engine = playwright[process.env.AURAM_BROWSER || 'chromium'];
-  const browser = await engine.launch();
+  const engineName = process.env.AURAM_BROWSER || 'chromium';
+  const engine = playwright[engineName];
+  const browser = await engine.launch(engineName === 'chromium' ? { ignoreDefaultArgs: ['--hide-scrollbars'] } : {});
   try {
     const pack = { name: 'v2.8.0', sha: 'fixture' };
     const version = { version: pack.name, commit: pack.sha, minecraft: '1.20.1', forge: '47.4.0' };
@@ -37,12 +40,16 @@ try {
     const mockScript = mockSource.slice(0, mockSource.lastIndexOf('export {'));
     const widths = process.env.AURAM_WIDTHS?.split(',').map(Number) ?? [1100, 390];
     for (const width of widths) {
-      const page = await browser.newPage({ viewport: { width, height: width < 640 ? 500 : 760 }, colorScheme: process.env.AURAM_THEME || 'dark' });
+      const page = await browser.newPage({
+        viewport: { width, height: width < 640 ? 500 : 760 },
+        colorScheme: process.env.AURAM_THEME || 'dark',
+        recordVideo: process.env.AURAM_RECORD_MOTION === '1' ? { dir: output } : undefined,
+      });
       page.setDefaultTimeout(6000);
       const errors = [];
       page.on('pageerror', error => errors.push(String(error)));
       await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(status)});` });
-      await page.goto(server.resolvedUrls.local[0]);
+      await page.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded', timeout: 20000 });
       const button = name => page.getByRole('button', { name, exact: true });
       const capture = async name => {
         await page.screenshot({ path: resolve(output, `${width}-${name}.png`), animations: 'disabled' });
@@ -51,6 +58,20 @@ try {
       const navigate = name => button(name).click();
       await button('Launch Auram').waitFor();
       await capture('play');
+      if (traceOnly) {
+        await navigate(/^(Server|Servers)$/);
+        await page.getByRole('list', { name: 'Saved servers' }).waitFor();
+        const list = await page.evaluateHandle(() => document.querySelector('.view-scroll') ?? document.scrollingElement);
+        const listTrace = await measureScroll(list);
+        await button('Open console · Meadow').click();
+        const log = page.getByRole('log', { name: 'Server output' });
+        await log.locator('.server-console-line').nth(74).waitFor();
+        const streamingLog = await measureScroll(log);
+        await writeFile(resolve(output, `${width}-scroll-trace.json`), JSON.stringify({ list: listTrace, streamingLog }, null, 2));
+        assert.deepEqual(errors, []);
+        await page.close();
+        continue;
+      }
       await button(/Change version/).click();
       await page.getByRole('dialog', { name: 'Change client version' }).waitFor();
       await page.getByRole('button', { name: /Auram v2\.7\.0/ }).waitFor();
@@ -69,6 +90,7 @@ try {
       }
       await navigate(/^(Server|Servers)$/);
       await page.getByRole('list', { name: 'Saved servers' }).waitFor();
+      if (width === 390 || width === 1100) await inspectScrolling(page, capture, output, width, engineName);
       await capture('servers');
       await button('Open Remote archive').click();
       await page.getByRole('dialog').getByText('Trust key & connect').waitFor();
@@ -81,7 +103,25 @@ try {
       await page.getByLabel('Server output').getByText(/Auram fixture output/).first().waitFor();
       await page.getByLabel('Server command').fill('list');
       await button('Send').click();
+      const log = page.getByRole('log', { name: 'Server output' });
+      const consoleHeader = page.getByRole('heading', { name: 'Meadow' });
+      const [{y: headerY}, {height: logHeight}] = await Promise.all([consoleHeader.boundingBox(), log.boundingBox()]);
+      assert(headerY >= 0 && logHeight > 100, 'console header and scroll area must fit inside the workspace');
+      assert(await log.evaluate(node => node.scrollHeight - node.clientHeight > 100));
       await capture('console');
+      await log.evaluate(node => { node.scrollTop = 90; });
+      const lineCount = await log.locator('.server-console-line').count();
+      await log.locator('.server-console-line').nth(lineCount).waitFor();
+      assert.equal(await log.evaluate(node => node.scrollTop), 90, 'stream must not pull scrollback to the tail');
+      await log.press('End');
+      await page.waitForFunction(() => {
+        const node = document.querySelector('[role=log]');
+        return node.scrollHeight - node.clientHeight - node.scrollTop < 3;
+      });
+      await page.getByRole('navigation', { name: 'Running servers' }).getByRole('button', { name: 'Workshop', exact: true }).click();
+      await page.getByRole('heading', { name: 'Workshop' }).waitFor();
+      await page.getByRole('navigation', { name: 'Running servers' }).getByRole('button', { name: 'Meadow', exact: true }).click();
+      await page.getByRole('heading', { name: 'Meadow' }).waitFor();
       await navigate('Settings');
       await page.getByText('/fixtures/auram', { exact: true }).first().waitFor();
       await page.mouse.move(4, 4);
@@ -111,15 +151,21 @@ try {
       assert(calls.some(({ cmd, args }) => cmd === 'save_settings' && args.settings.microsoftClientId === 'fixture-app' && args.settings.browserLogin));
       for (const folder of ['data', 'logs']) assert(calls.some(({ cmd, args }) => cmd === 'open_folder' && args.folder === folder));
       await writeFile(resolve(output, `${width}-calls.json`), JSON.stringify(calls, null, 2));
+      if (width === 390 || width === 1100) {
+        await verifyAppearance(page, process.env.AURAM_THEME || 'dark');
+        await verifyActivity(page, capture);
+      }
       assert.deepEqual(errors, []);
       await page.close();
     }
-    const fresh = await browser.newPage({ viewport: { width: 390, height: 500 } });
-    const freshStatus = { ...status, pack: null, account: null, servers: [], localServers: [], packUpdate: { state: 'notInstalled', version: null, message: null, detail: null } };
-    await fresh.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(freshStatus)});` });
-    await fresh.goto(server.resolvedUrls.local[0]);
-    await fresh.getByRole('button', { name: 'Install Auram' }).waitFor();
-    await fresh.screenshot({ path: resolve(output, '390-fresh.png'), animations: 'disabled' });
+    if (!traceOnly) {
+      const fresh = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
+      const freshStatus = { ...status, pack: null, account: null, servers: [], localServers: [], packUpdate: { state: 'notInstalled', version: null, message: null, detail: null } };
+      await fresh.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(freshStatus)});` });
+      await fresh.goto(server.resolvedUrls.local[0], { waitUntil: 'domcontentloaded', timeout: 20000 });
+      await fresh.getByRole('button', { name: 'Install Auram' }).waitFor();
+      await fresh.screenshot({ path: resolve(output, '390-fresh.png'), animations: 'disabled' });
+    }
   } finally {
     await browser.close();
   }
@@ -141,13 +187,137 @@ async function swipeDialog(page) {
   });
 }
 
+async function verifyAppearance(page, original) {
+  const other = original === 'dark' ? 'light' : 'dark';
+  const assertTheme = theme => page.waitForFunction(dark => document.documentElement.classList.contains('dark') === dark, theme === 'dark');
+  const chooseTheme = name => page.getByRole('radio', { name, exact: true }).press('Space');
+  await page.emulateMedia({ colorScheme: other });
+  await assertTheme(other);
+  await chooseTheme(original);
+  await assertTheme(original);
+  await page.reload();
+  await assertTheme(original);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await chooseTheme('system');
+  await assertTheme(other);
+  await page.emulateMedia({ colorScheme: original, reducedMotion: 'reduce' });
+  await assertTheme(original);
+  assert.equal(await page.locator('.settings-section').first().evaluate(node => getComputedStyle(node).animationName), 'none');
+}
+
+async function verifyActivity(page, capture) {
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
+  await page.evaluate(() => {
+    const { status } = window.auramFixture;
+    status.busy = true;
+    status.progress = { jobId: 1, revision: 1, state: 'running', title: 'Updating Auram', activePhase: 1, phases: [
+      { id: 'manifest', label: 'Read pack', state: 'complete', percent: 100 },
+      { id: 'files', label: 'Pack files', state: 'running', percent: null, detail: 'Verifying a disposable fixture download.',
+        batch: { label: 'Verify files', basis: 'bytes', completed: 40, total: 185, cached: 14, readyBytes: 1048576, totalBytes: 4194304, percent: 25 } },
+    ] };
+  });
+  await cancel.waitFor();
+  const original = page.viewportSize();
+  const next = original.width >= 640 ? { width: 390, height: 500 } : { width: 1100, height: 760 };
+  await page.getByRole('button', { name: 'Meadow', exact: true }).click();
+  await page.setViewportSize(next);
+  await page.getByRole('heading', { name: 'Meadow' }).waitFor();
+  await page.getByText('25%', { exact: false }).waitFor();
+  const box = await cancel.boundingBox();
+  assert(box.y >= 0 && box.y + box.height <= next.height - (next.width < 640 ? 62 : 0), 'Cancel must clear the bottom nav');
+  await capture(`activity-${next.width}`);
+  await cancel.click();
+  await page.getByRole('button', { name: 'Stopping', exact: true }).waitFor();
+  assert(await page.evaluate(() => window.auramFixture.calls.some(({ cmd }) => cmd === 'cancel_operation')));
+  await page.setViewportSize(original);
+}
+
+async function inspectScrolling(page, capture, output, width, engineName) {
+  const scroller = page.locator('.view-scroll');
+  const rows = page.locator('.server-row');
+  const timing = await rows.evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node);
+    return { name: style.animationName, delay: style.animationDelay, duration: style.animationDuration };
+  }));
+  assert.equal(timing[0].delay, '0s');
+  assert.equal(timing[1].delay, '0.035s');
+  assert.equal(timing.at(-1).delay, '0.4s');
+  await rows.last().getByRole('button').first().focus();
+  assert.equal(await rows.last().evaluate(node => getComputedStyle(node).opacity), '1');
+  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await page.keyboard.press('Tab');
+  await scroller.evaluate(node => { node.scrollTop = 0; });
+  const sample = await measureScroll(scroller);
+  await page.waitForFunction(() => document.querySelector('.shell').hasAttribute('data-scrolled'));
+  if (width === 390) {
+    const layering = await page.locator('.sidebar-nav').evaluate(nav => {
+      const view = document.querySelector('.view-scroll');
+      const glass = nav.querySelector('.edge-glass');
+      return { overlap: view.getBoundingClientRect().bottom - nav.getBoundingClientRect().top,
+        extension: nav.getBoundingClientRect().top - glass.getBoundingClientRect().top };
+    });
+    assert(layering.overlap >= 60 && layering.extension >= 16, 'glass extends over actual scrolled content');
+  }
+  await capture('servers-under-glass');
+  await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.waitForFunction(() => !document.querySelector('.shell').hasAttribute('data-scroll-ahead'));
+  if (width === 390) {
+    const lastAction = rows.last().getByRole('button').last();
+    const [action, tabs] = await Promise.all([lastAction.boundingBox(), page.locator('.sidebar-nav').boundingBox()]);
+    assert(action.y + action.height <= tabs.y, 'last server action must clear the tab bar');
+  }
+  await capture('servers-scroll-end');
+  if (width === 1100 && engineName === 'chromium') {
+    await scroller.evaluate(node => { node.scrollTop = 0; });
+    const box = await scroller.boundingBox();
+    await capture('servers-thumb-rest');
+    await page.mouse.move(box.x + box.width - 6, box.y + 32);
+    await capture('servers-thumb-hover');
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 6, box.y + 112, { steps: 8 });
+    await capture('servers-thumb-drag');
+    await page.mouse.up();
+    assert(await scroller.evaluate(node => node.scrollTop > 100), 'native thumb drag scrolls the page');
+  }
+  await writeFile(resolve(output, `${width}-motion.json`), JSON.stringify({ timing, sample }, null, 2));
+  await scroller.evaluate(node => { node.scrollTop = 0; });
+  await page.mouse.move(4, 4);
+}
+
+async function measureScroll(scroller) {
+  return scroller.evaluate(async node => {
+    const measure = hideGlass => new Promise(resolve => {
+      const flag = document.createElement('style');
+      flag.textContent = hideGlass ? '.edge-glass i { backdrop-filter:none!important; -webkit-backdrop-filter:none!important; }' : '';
+      document.head.append(flag);
+      const frames = [];
+      const initialLines = node.querySelectorAll('.server-console-line').length;
+      const distance = Math.max(0, Math.min(539, node.scrollHeight - node.clientHeight));
+      let previous;
+      const step = now => {
+        if (previous !== undefined) frames.push(now - previous);
+        previous = now;
+        node.scrollTop = (frames.length % 50) * (distance / 49);
+        if (frames.length < 60) requestAnimationFrame(step);
+        else {
+          flag.remove();
+          resolve({ frames, distance, appendedLines: node.querySelectorAll('.server-console-line').length - initialLines });
+        }
+      };
+      requestAnimationFrame(step);
+    });
+    return { on: await measure(false), off: await measure(true) };
+  });
+}
+
 function installFixture(status) {
   const calls = [];
   window.auramFixture = { calls, status };
   mockIPC((cmd, args) => {
     calls.push({ cmd, args });
     switch (cmd) {
-      case 'get_status': return status;
+      case 'get_status': return structuredClone(status);
+      case 'cancel_operation': status.progress.state = 'cancelling'; status.progress.revision += 1; return null;
       case 'update_launcher': return 'Launcher is up to date.';
       case 'prepare_pack_update': return status.packUpdate;
       case 'get_data_location': return {

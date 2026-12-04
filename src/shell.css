@@ -34,7 +34,6 @@
   min-height:0;
   padding:0;
 }
-.workspace.is-working { padding:0; }
 .workspace > main, .workspace.console-workspace > main {
   width:100%;
   min-width:0;
@@ -47,7 +46,7 @@
 .view-scroll { overflow:auto; overscroll-behavior:contain; scroll-padding-block:105px 18px; }
 .view-content { width:min(100%, 1360px); margin-inline:auto; padding:0 var(--gutter) 38px; }
 .view-content[data-view='play'] { padding-top:24px; }
-.console-main { overflow:hidden; }
+.console-main { display:flex; overflow:hidden; }
 .view-content[data-view='console'] { display:flex; width:100%; min-height:0; padding:0; }
 .view-header {
   position:sticky;
@@ -76,7 +75,10 @@
   background:var(--background);
   pointer-events:none;
 }
-.edge-glass--down { --edge-direction:to bottom; }
+.edge-glass--down {
+  --edge-direction:to bottom;
+  background:linear-gradient(to bottom, var(--background) calc(100% - 12px), transparent);
+}
 .edge-glass--up { --edge-direction:to top; }
 .edge-glass > i { position:absolute; inset:0; display:none; }
 .sidebar-nav > .edge-glass { display:none; }
@@ -103,7 +105,7 @@
     --strength:14px;
     --reach:37px;
     --end:16px;
-    background:linear-gradient(var(--edge-direction), var(--background), color-mix(in srgb,var(--background) 80%,transparent) calc(100% - 20px));
+    background:linear-gradient(var(--edge-direction), var(--edge-tint,var(--background)), var(--edge-tint-end,color-mix(in srgb,var(--background) 80%,transparent)) calc(100% - 20px));
   }
 }
 
@@ -116,7 +118,8 @@
       border-radius:12px;
       background:var(--scroll-thumb) padding-box;
     }
-    .shell ::-webkit-scrollbar-thumb:is(:hover,:active), [data-slot='dialog-content']::-webkit-scrollbar-thumb:is(:hover,:active), .notifications::-webkit-scrollbar-thumb:is(:hover,:active) { background-color:var(--scroll-thumb-active); }
+    .shell ::-webkit-scrollbar-thumb:hover, [data-slot='dialog-content']::-webkit-scrollbar-thumb:hover, .notifications::-webkit-scrollbar-thumb:hover,
+    .shell ::-webkit-scrollbar-thumb:active, [data-slot='dialog-content']::-webkit-scrollbar-thumb:active, .notifications::-webkit-scrollbar-thumb:active { background-color:var(--scroll-thumb-active); }
     .shell ::-webkit-scrollbar-corner, [data-slot='dialog-content']::-webkit-scrollbar-corner, .notifications::-webkit-scrollbar-corner { background:none; }
   }
   @supports not selector(::-webkit-scrollbar) {
@@ -132,24 +135,30 @@
     --tab-bar-height:calc(62px + env(safe-area-inset-bottom));
     grid-template-columns:minmax(0,1fr);
     grid-template-rows:auto minmax(0,1fr);
-    padding-bottom:var(--tab-bar-height);
   }
   .sidebar { padding:calc(10px + env(safe-area-inset-top)) var(--gutter) 4px; gap:3px 12px; }
   .brand { grid-area:1/1; padding:0; }
   .sidebar-bottom { grid-area:1/2; }
   .sidebar-nav { isolation:isolate; background:none; gap:3px; padding-inline:var(--gutter); }
-  .sidebar-nav > .edge-glass { display:block; }
+  .sidebar-nav > .edge-glass {
+    --edge-tint:color-mix(in srgb,var(--background) 68%,transparent);
+    --edge-tint-end:color-mix(in srgb,var(--background) 34%,transparent);
+    display:block;
+  }
   .nav-item { margin:0; }
   .nav-item.selected { background:none; }
   .sidebar-consoles { grid-row:2; display:flex; flex-wrap:nowrap; max-height:none; gap:4px; margin:0 -3px; padding:2px 3px; }
   .nav-console { flex:0 0 auto; max-width:min(70%, 225px); }
   .view-content { padding-bottom:24px; }
+  .workspace:not(.is-working) .view-scroll { scroll-padding-bottom:calc(24px + var(--tab-bar-height)); }
+  .workspace:not(.is-working) .view-scroll .view-content { padding-bottom:calc(24px + var(--tab-bar-height)); }
+  .workspace:not(.is-working) .console-main { padding-bottom:var(--tab-bar-height); }
+  .activity-bar { padding-bottom:var(--tab-bar-height); }
   .view-content[data-view='play'] { padding-top:12px; }
   .view-header { padding-block:16px 12px; margin-bottom:13px; }
-  .activity-scroll { max-height:min(154px, 31dvh); }
 }
 
 @media (hover:hover) and (pointer:fine) {
-  .nav-item:hover { background:var(--muted); }
+  .nav-item:not(.selected):hover { background:var(--muted); color:var(--foreground); }
   .nav-item:active { background:var(--selection-fill); }
 }
