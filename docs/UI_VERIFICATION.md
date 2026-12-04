@@ -1,0 +1,43 @@
+# Launcher redesign verification
+
+Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture serves the real frontend with a disposable Tauri IPC mock. A recorded command checks routing, not the command's native outcome. No production configuration or Rust source changed.
+
+## Where actions moved
+
+| Action | Before | Now | Evidence |
+| --- | --- | --- | --- |
+| Install, sign in, launch, see running or last exit, retry preparation | Play card and sidebar running badge | Play hero | Fixture: fresh and ready buttons. Native: isolated startup. Real sign-in, launch and pack retry not exercised. |
+| Choose a folder before installation | Below the Play card | Beside the install decision | Fixture: fresh layout. First-install picker during startup not exercised. |
+| Check pack updates, pin an exact version, follow latest, open client folder | Play card and its action tiles | Play → Your installation | Fixture: version list and Escape. Exact-version installation, follow-latest and client folder opening not exercised. |
+| Force reinstall | Play action tiles | Play → Your installation, separate from routine maintenance | Fixture: actual fixture path, warning, backdrop and swipe dismissal, restored focus, no destructive IPC. Confirmation not executed. |
+| Switch account, sign out, copy sign-in code, open browser or cancel | Sidebar account and sign-in dialog | Same | Account entry remains in the shell. Real account or browser operations not exercised. |
+| Create, edit or remove local and SFTP instances; choose directory, set heap, edit credentials | Servers tiles and server editor | Servers → Add server or open a named row | Fixture: named row opens editor; outside and swipe leave form open. Writes, native folder picker and credential storage not exercised. |
+| Inspect or retry, view and trust host key, choose deployment version, deploy/update | Servers tiles and editor | Servers rows and editor | Fixture: saved SFTP row and mocked host-key prompt. No trust, remote connection or deployment sent. |
+| Start, stop, restart, stop-and-close, open server folder, agree to or cancel EULA | Server tiles, console, sidebar console slots and EULA dialog | Server rows, console, running-server shortcuts and EULA dialog | Fixture: two console shortcuts stay reachable. No process-control or EULA action sent. |
+| Send commands, read output or errors, follow tail, hold scrollback | Dedicated console | Dedicated console with fixed header and composer | Fixture: command ID/text, live log append during scrollback, End and follow-tail, switching consoles, resizing during a job. No live Minecraft server used. |
+| Automatic/manual heap | Settings memory panel | Settings → Game memory | Fixture: keyboard slider and save IPC. Native: saved and read back a manual 20 GiB setting in disposable state. |
+| Choose, reset or move data; inspect current/destination and app path | Settings → Installation & data location | Settings → Storage | Fixture: chooser IPC, destination preview and Escape without move. Real relocation and reset not exercised. |
+| Open data/logs, repair installation | Settings panels | Settings → Files & diagnostics | Fixture: data/log folder IPC. Native Finder and repair not exercised. |
+| See build and check launcher updates | Sidebar footer | Settings → Launcher updates | Fixture: manual check. Native: isolated check against an invalid local endpoint, no download. |
+| Edit Microsoft application ID and browser-callback mode | Settings advanced form | Settings → Advanced authentication | Fixture: controls and settings save IPC. No live identity provider used. |
+| Appearance | Forced dark | Settings → Appearance | Fixture: live System change, explicit override, reload retention and reduced motion. Native: switched to Light. |
+| Inspect progress, cancel, dismiss notices | Bottom progress and floating notices | Compact bottom progress, expandable details and floating notices | Fixture: byte progress, resize with Cancel visible, cancelling state, and settings notices. Real transfer cancellation, file-count progress and concurrent notice expiry not exercised end-to-end. |
+
+## Evidence and repeatable checks
+
+- Chromium fixtures passed in Dark and Light at widths 390, 639, 640, 800 and 1100. Evidence is in `.qa/ui-before`, `.qa/ui-after`, `.qa/ui-after-light` and `.qa/motion-captures`. The 390-pixel captures show the feathered Play artwork, sticky header, content blurred through the tab bar, and the final action clearing the tab bar. Wide captures show the native browser thumb before hover, on hover and after a pointer drag.
+- The fixture checked a 35 ms stagger step, the 400 ms cap, immediate focus visibility and reduced motion. It checked scrollbar drag in Chromium, log scrollback and keyboard End. The phone-width swipe used synthetic touch events, not physical hardware.
+- Before/after frame samples in `.qa/trace-before` and `.qa/trace-after` use a 24-row list and a log that appends during the test. At 390 and 1100 pixels, each 60-frame run had a 16.7–16.8 ms 95th-percentile interval and no interval over 25 ms. Disabling the new backdrop filters made no material difference in this short headless sample. This is not a native frame-rate benchmark.
+- The isolated macOS app showed the real title bar and traffic lights. An accessibility scroll moved Settings below its sticky header; `.qa/native-scroll-pair.png` shows the native result in Light. Windows/WebView2, physical trackpad and touch, and long-running load were not tested. The isolated debug app does not replace a signed release smoke test.
+- `pnpm check`, `pnpm test` (21 tests) and `pnpm frontend:build` passed. No release or deployment was run.
+
+Point `AURAM_PLAYWRIGHT` at an installed Playwright package with Chromium available. Save captures with:
+
+```sh
+AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after
+AURAM_THEME=light AURAM_WIDTHS=1100,390,639,640,800 node scripts/ui-smoke.mjs ui-after-light
+AURAM_RECORD_MOTION=1 node scripts/ui-smoke.mjs motion-captures
+AURAM_TRACE_ONLY=1 node scripts/ui-smoke.mjs trace-after
+```
+
+For the baseline trace, unpack `git archive 0646d08` into a temporary directory outside the worktree, link the installed `node_modules` into it, and pass its absolute path as `AURAM_UI_ROOT`. Use `AURAM_TRACE_ONLY=1` and the same widths and theme for both revisions. Keep generated captures in ignored `.qa` storage.
