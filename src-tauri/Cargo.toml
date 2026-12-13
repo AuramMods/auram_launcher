@@ -58,15 +58,15 @@ russh-sftp = "3"
 tauri-plugin-dialog = { version = "2", optional = true }
 java-properties = "2.0.0"
 
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+tempfile = "3"
+
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"
 windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_Shell"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-
-image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-tempfile = "3"
 
 [dev-dependencies]
 axum = "0.8"
