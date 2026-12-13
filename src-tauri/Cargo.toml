@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 qa = []
 default = ["desktop"]
-desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater", "dep:tauri-plugin-process", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-clipboard-manager", "dep:tauri-plugin-dialog"]
+desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater", "dep:tauri-plugin-process", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-clipboard-manager", "dep:tauri-plugin-dialog", "dep:image", "git2/https", "git2/vendored-openssl"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -65,9 +65,11 @@ windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Jo
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+image = { version = "0.25", optional = true, default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+tempfile = "3"
+
 [dev-dependencies]
 axum = "0.8"
-tempfile = "3"
 ed25519-dalek = "2"
 blake2 = "0.10"
 

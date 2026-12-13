@@ -2,7 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { ArrowDownToLine, ArrowRight, Check, FolderOpen, Gamepad2, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowRight, MessageSquarePlus, Check, FolderOpen, Gamepad2, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { JobProgressPanel } from '@/components/job-progress';
 import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
@@ -36,7 +36,21 @@ type Status = {build:string;pack:{name:string;sha:string}|null;account:Profile|n
 type Operation = 'install'|'forceReinstall'|'repair'|'launch'|'signIn'|'signOut'|'buildServer';
 type ServerEulaPrompt = {id:string; command:'start'|'restart'; directory:string};
 type LocalServerOutcome = {status:'done'} | {status:'eulaRequired'; directory:string};
+const ReportDialog = React.lazy(() => import('@/components/report/dialog'));
+
 function App() {
+  React.useEffect(() => {
+    // HTML file drops are enabled for reports. Keep unhandled drops from navigating the launcher.
+    const stayInLauncher = (event: DragEvent) => {
+      if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
+    };
+    window.addEventListener('dragover', stayInLauncher);
+    window.addEventListener('drop', stayInLauncher);
+    return () => { window.removeEventListener('dragover', stayInLauncher); window.removeEventListener('drop', stayInLauncher); };
+  }, []);
+  const [reportOpen, setReportOpen] = React.useState(false);
+  const [reportLoaded, setReportLoaded] = React.useState(false);
+  const reportTrigger = React.useRef<HTMLButtonElement>(null);
   const [tab,setTab]=React.useState<'play'|'server'|'settings'|{serverId:string}>('play');
   const shell=React.useRef<HTMLDivElement>(null);
   const bindScrollEdges=useScrollEdges(shell);
@@ -208,7 +222,10 @@ function App() {
             disabled={!!serverActions[server.id]} onClick={()=>void controlServer(server.id,'close')}><X size={13}/></button>
         </div>)}
       </nav>}
-      <div className="sidebar-bottom"><SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
+      <div className="sidebar-bottom">
+        <Button ref={reportTrigger} variant="ghost" size="sm" className="report-trigger" aria-haspopup="dialog"
+          onClick={() => { setReportLoaded(true); setReportOpen(true); }}><MessageSquarePlus/>Report an issue</Button>
+        <SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
       <main key={typeof tab==='string'?tab:'console'} className={consoleServer?'console-main':'view-scroll'} ref={consoleServer?undefined:bindScrollEdges}>
@@ -304,6 +321,7 @@ function App() {
       </main>
       {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></footer>}
     </div>
+    {reportLoaded && <React.Suspense fallback={null}><ReportDialog open={reportOpen} onOpenChange={setReportOpen} trigger={reportTrigger}/></React.Suspense>}
     <Notifications notifications={notifications} onRemove={remove}/>
     <Dialog open={choosePackVersion} onOpenChange={setChoosePackVersion}>
       <DialogContent className="sm:max-w-lg" returnFocusRef={packVersionTrigger}>

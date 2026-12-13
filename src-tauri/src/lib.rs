@@ -17,6 +17,8 @@ pub mod local_work;
 #[cfg(target_os = "macos")]
 mod mac_game_helper;
 pub mod pack;
+#[cfg(feature = "desktop")]
+mod reports;
 pub mod runtime;
 pub mod server;
 pub mod server_instances;

@@ -11,7 +11,7 @@ await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
 const recordMotion = process.env.AURAM_RECORD_MOTION === '1';
 const scenario = process.env.AURAM_UI_SCENARIO || 'all';
-assert(['all', 'play', 'servers', 'settings', 'edges'].includes(scenario), `Unknown UI scenario: ${scenario}`);
+assert(['all', 'play', 'servers', 'settings', 'edges', 'reports'].includes(scenario), `Unknown UI scenario: ${scenario}`);
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
 const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
@@ -169,6 +169,7 @@ try {
     }
     if (!traceOnly) {
       const url = server.resolvedUrls.local[0];
+      if (scenario === 'all' || scenario === 'reports') await verifyReports(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
@@ -185,6 +186,79 @@ try {
   await server.close();
 }
 console.log(`Launcher fixture captures: ${output}`);
+
+async function verifyReports(browser, url, mockScript, status) {
+  for (const width of [1100, 390]) {
+    const page = await browser.newPage({ viewport: { width, height: width === 390 ? 500 : 760 }, colorScheme: width === 390 ? 'light' : 'dark' });
+    const errors = [];
+    page.on('pageerror', e => errors.push(String(e)));
+    page.setDefaultTimeout(10000);
+    await page.addInitScript({ content: mockScript + '\n(' + installFixture + ')(' + JSON.stringify(status) + ');' });
+    await page.goto(url);
+    const button = name => page.getByRole('button', { name, exact: true });
+    await button('Report an issue').click();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('The sky flickers');
+    const editor = page.getByRole('textbox', { name: 'Description' });
+    await button('Feature request').click();
+    await editor.click();
+    await button('Bold').click();
+    await page.keyboard.type('After sunset');
+    await button('Bold').click();
+    await button('2026-12-01.png').click();
+    await button('2026-12-02.png').click();
+    await button('2026-12-01.png').click();
+    const png = await readFile('src-tauri/icons/32x32.png');
+    await page.locator('input[type=file]').setInputFiles({ name: 'custom.png', mimeType: 'image/png', buffer: png });
+    await editor.evaluate((el, png) => {
+      const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+      for (const type of ['drop', 'paste']) {
+        const data = new DataTransfer();
+        data.items.add(new File([bytes], type + '.png', { type: 'image/png' }));
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(event, type === 'drop' ? 'dataTransfer' : 'clipboardData', { value: data });
+        el.dispatchEvent(event);
+      }
+    }, png.toString('base64'));
+    await page.getByText('(4 selected)').waitFor();
+    const dialog = page.getByRole('dialog');
+    const box = await dialog.boundingBox();
+    assert(box.x >= 8 && box.x <= 16 && box.y >= 8 && box.y <= 16);
+    assert(Math.abs(width - box.width - 2 * box.x) <= 1);
+    assert.equal(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    await page.screenshot({ path: resolve(output, width + '-report.png'), animations: 'disabled' });
+    await button('Close').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    await button('Report an issue').click();
+    await page.getByText('(4 selected)').waitFor();
+    assert.equal(await editor.locator('strong').textContent(), 'After sunset');
+    await button('Submit Issue').click();
+    await page.getByRole('alert').filter({ hasText: 'Connection lost' }).waitFor();
+    await button('Submit Issue').click();
+    await button('View on GitHub').click();
+    const calls = await page.evaluate(() => window.auramFixture.calls);
+    const uploads = calls.filter(c => c.cmd === 'upload_report_images');
+    assert.equal(uploads.length, 1);
+    assert.deepEqual(uploads[0].args.attachments[0], { kind: 'game', name: '2026-12-02.png' });
+    assert(uploads[0].args.attachments.slice(1).every(a => a.kind === 'custom' && a.data === png.toString('base64')));
+    const issues = calls.filter(c => c.cmd === 'create_pack_issue');
+    assert.equal(issues.length, 1);
+    assert.equal(issues[0].args.kind, 'feature');
+    assert.equal(issues[0].args.title, 'The sky flickers');
+    assert(issues[0].args.description.startsWith('**After sunset**'));
+    assert(issues[0].args.description.includes('![Screenshot 4](https://example.invalid/3.png)'));
+    assert(calls.some(c => c.cmd === 'open_pack_issue' && c.args.number === 42));
+    await button('Close').click();
+    await button('Report an issue').click();
+    await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Text only');
+    await editor.fill('No screenshot needed');
+    await button('Submit Issue').click();
+    await button('View on GitHub').waitFor();
+    assert.equal(await page.evaluate(() => window.auramFixture.calls.filter(c => c.cmd === 'upload_report_images').length), 1);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+}
 
 async function verifyPlay(browser, url, mockScript, status, latestPack) {
   const page = await browser.newPage({ viewport: { width: 390, height: 500 }, colorScheme: process.env.AURAM_THEME || 'dark' });
@@ -1138,6 +1212,14 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
           case 'repair': return null;
           default: throw Error(`Unimplemented isolated operation: ${args.operation}`);
         }
+      case 'report_screenshots': return ['2026-12-02.png', '2026-12-01.png'];
+      case 'report_thumbnail': return Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII='), c => c.charCodeAt(0)).buffer;
+      case 'upload_report_images': return args.attachments.map((_, i) => 'https://example.invalid/' + i + '.png');
+      case 'create_pack_issue':
+        if (args.title === 'The sky flickers') throw Error('Connection lost after issue creation');
+        return 43;
+      case 'recover_pack_issue': return 42;
+      case 'open_pack_issue': return null;
       case 'get_data_location': return structuredClone(location);
       case 'choose_data_directory': return { parentDirectory: '/fixtures/another-drive', dataDirectory: '/fixtures/another-drive/AuramLauncher' };
       case 'change_data_location': {

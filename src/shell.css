@@ -160,3 +160,8 @@
   .nav-item:not(.selected):hover { background:var(--muted); color:var(--foreground); }
   .nav-item:active { background:var(--selection-fill); }
 }
+
+.sidebar-bottom .report-trigger { justify-content:flex-start; color:var(--muted-foreground); }
+@media (max-width:639px) {
+  .sidebar-bottom .report-trigger { align-self:flex-end; }
+}

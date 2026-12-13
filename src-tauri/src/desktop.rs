@@ -577,6 +577,12 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             crate::updater::update_launcher,
+            crate::reports::report_screenshots,
+            crate::reports::report_thumbnail,
+            crate::reports::upload_report_images,
+            crate::reports::create_pack_issue,
+            crate::reports::recover_pack_issue,
+            crate::reports::open_pack_issue,
             get_status,
             prepare_pack_update,
             list_pack_versions,
