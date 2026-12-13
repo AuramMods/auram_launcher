@@ -5,6 +5,7 @@ use crate::{
     jobs::{Jobs, PhaseSpec, Progress},
     launch_options::MemoryPreferences,
     pack::{PackTag, Packs},
+    reports::shortcut::{show_launcher, BugReportRequest},
     runtime::{Platform, Runtime, Versions},
     server,
     server_process::{ServerProcesses, ServerStatus},
@@ -553,18 +554,22 @@ fn open_folder(
         .map_err(|e| e.to_string())
 }
 pub fn run() {
+    let request = BugReportRequest::default();
+    request.receive(std::env::args_os());
     let app = tauri::Builder::default()
+        .manage(request)
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            let report_bug = app.state::<BugReportRequest>().receive(args);
+            show_launcher(app, report_bug);
+            if report_bug {
+                let _ = app.emit("bug-report-requested", ());
+            }
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-            }
-        }))
-        .manage(Backend::new())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Ok(core) = window.state::<Backend>().core() {
@@ -577,6 +582,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             crate::updater::update_launcher,
+            crate::reports::shortcut::take_bug_report_request,
             crate::reports::report_screenshots,
             crate::reports::report_thumbnail,
             crate::reports::upload_report_images,
@@ -612,7 +618,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("Unable to create the native launcher window");
+    app.manage(Backend::new());
     app.run(|handle, event| match event {
+        tauri::RunEvent::Ready if handle.state::<BugReportRequest>().pending() => {
+            show_launcher(handle, true);
+        }
         tauri::RunEvent::ExitRequested { api, .. } => {
             if let Ok(core) = handle.state::<Backend>().core() {
                 if core.game.status().running || core.local_servers.active() {

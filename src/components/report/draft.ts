@@ -7,15 +7,19 @@ export type Draft = {
   custom: CustomImage[]; selected: string[]; uploads: Record<string, string>; attempted: boolean;
 };
 export const blankDraft = (): Draft => ({ id: crypto.randomUUID(), kind: 'bug', title: '', description: '', custom: [], selected: [], uploads: {}, attempted: false });
+export const hasContent = (draft: Draft) => Boolean(draft.title || draft.description || draft.custom.length || draft.selected.length);
 
 type StoredImage = { id: string; name: string; type: string; modified: number };
 type StoredDraft = Omit<Draft, 'custom'> & { custom: StoredImage[] };
-const store = createStore('auram-issue-reports', 'draft');
+const stores = {
+  current: createStore('auram-issue-reports', 'draft'),
+  game: createStore('auram-game-bugs', 'draft'),
+};
 const key = 'current';
 
 // Store image bytes separately. WebKit cannot persist File objects in every
 // IndexedDB environment, and editing text should not rewrite image data.
-async function restore(): Promise<Draft> {
+async function restore(store: ReturnType<typeof createStore>): Promise<Draft> {
   const saved = await get<StoredDraft>(key, store);
   if (!saved) return blankDraft();
   const bytes = await getMany<ArrayBuffer>(saved.custom.map(image => image.id), store);
@@ -27,7 +31,8 @@ async function restore(): Promise<Draft> {
   return { ...saved, custom };
 }
 
-export function useDraft() {
+export function useDraft(slot: keyof typeof stores = 'current') {
+  const store = stores[slot];
   const [draft, setDraft] = useState<Draft | null>(null);
   const [storageError, setStorageError] = useState('');
   const latest = useRef<Draft | null>(null);
@@ -39,7 +44,7 @@ export function useDraft() {
     const value = latest.current;
     if (!value) return writes.current;
     writes.current = writes.current.then(async () => {
-      if (!value.title && !value.description && !value.custom.length && !value.selected.length && value.kind === 'bug') {
+      if (!hasContent(value) && value.kind === 'bug') {
         await clear(store); savedIds.current.clear();
       } else {
         const newFiles = value.custom.filter(image => !savedIds.current.has(image.id));
@@ -51,20 +56,20 @@ export function useDraft() {
       setStorageError('');
     }).catch(() => setStorageError('Draft available in this session only.'));
     return writes.current;
-  }, []);
+  }, [store]);
   const update = useCallback((value: Draft) => {
     latest.current = value; setDraft(value);
     clearTimeout(timer.current); timer.current = setTimeout(() => void save(), 500);
   }, [save]);
   useEffect(() => {
     let active = true;
-    void restore().catch(() => blankDraft()).then(value => {
+    void restore(store).catch(() => blankDraft()).then(value => {
       if (!active) return;
       latest.current = value; savedIds.current = new Set(value.custom.map(image => image.id)); setDraft(value);
     });
     const flush = () => void save();
     window.addEventListener('pagehide', flush);
     return () => { active = false; window.removeEventListener('pagehide', flush); clearTimeout(timer.current); };
-  }, [save]);
+  }, [save, store]);
   return { draft, latest, update, save, storageError };
 }

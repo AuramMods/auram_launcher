@@ -1,6 +1,7 @@
 //! Issue submission stays in the native process so GitHub credentials never enter the webview.
 mod github;
 mod images;
+pub(crate) mod shortcut;
 
 use super::desktop::Backend;
 use anyhow::{bail, Context, Result};

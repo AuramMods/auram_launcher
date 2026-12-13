@@ -228,9 +228,29 @@ async function verifyReports(browser, url, mockScript, status) {
     await page.screenshot({ path: resolve(output, width + '-report.png'), animations: 'disabled' });
     await button('Close').click();
     await dialog.waitFor({ state: 'hidden' });
+    await page.evaluate(() => sessionStorage.setItem('pendingBugReport', 'true'));
     await page.reload();
+    const title = page.getByRole('textbox', { name: 'Title', exact: true });
+    const waitForBug = async () => {
+      await page.waitForSelector('#report-title:focus');
+      assert.equal(await button('Bug report').getAttribute('aria-pressed'), 'true');
+      assert.equal(await dialog.count(), 1);
+    };
+    await waitForBug();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await editor.textContent(), '');
+    assert.equal(await page.evaluate(() => window.auramFixture.calls.some(call => call.cmd === 'update_launcher')), false);
+    await page.keyboard.type('Game bug');
+    await editor.fill('Bug details');
+    await page.evaluate(() => window.auramFixture.requestBug());
+    await waitForBug();
+    assert.equal(await title.inputValue(), 'Game bug');
+    await button('Close').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => window.auramFixture.calls.some(call => call.cmd === 'prepare_pack_update'));
     await button('Report an issue').click();
     await page.getByText('(4 selected)').waitFor();
+    assert.equal(await button('Feature request').getAttribute('aria-pressed'), 'true');
     assert.equal(await editor.locator('strong').textContent(), 'After sunset');
     await button('Submit Issue').click();
     await page.getByRole('alert').filter({ hasText: 'Connection lost' }).waitFor();
@@ -248,13 +268,23 @@ async function verifyReports(browser, url, mockScript, status) {
     assert(issues[0].args.description.startsWith('**After sunset**'));
     assert(issues[0].args.description.includes('![Screenshot 4](https://example.invalid/3.png)'));
     assert(calls.some(c => c.cmd === 'open_pack_issue' && c.args.number === 42));
-    await button('Close').click();
-    await button('Report an issue').click();
+    await page.evaluate(() => window.auramFixture.requestBug());
+    await waitForBug();
+    assert.equal(await title.inputValue(), 'Game bug');
+    assert.equal(await editor.textContent(), 'Bug details');
     await page.getByRole('textbox', { name: 'Title', exact: true }).fill('Text only');
     await editor.fill('No screenshot needed');
     await button('Submit Issue').click();
     await button('View on GitHub').waitFor();
     assert.equal(await page.evaluate(() => window.auramFixture.calls.filter(c => c.cmd === 'upload_report_images').length), 1);
+    await button('Close').click();
+    await dialog.waitFor({ state: 'hidden' });
+    await page.reload();
+    await page.waitForFunction(() => window.auramFixture.calls.some(call => call.cmd === 'prepare_pack_update'));
+    await page.evaluate(() => window.auramFixture.requestBug());
+    await waitForBug();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await page.evaluate(() => window.auramFixture.calls.some(call => call.cmd === 'create_pack_issue')), false);
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -1148,7 +1178,10 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
     currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
     pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
   };
-  window.auramFixture = { calls, status, location };
+  window.auramFixture = { calls, status, location, requestBug() {
+    sessionStorage.setItem('pendingBugReport', 'true');
+    return window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'bug-report-requested', payload: null });
+  } };
   let completeSignIn;
   let nextServerId = 0;
   let failedInspection = false;
@@ -1157,6 +1190,11 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
     calls.push({ cmd, args: structuredClone(args) });
     switch (cmd) {
       case 'plugin:app|set_app_theme': return null;
+      case 'take_bug_report_request': {
+        const pending = sessionStorage.getItem('pendingBugReport') === 'true';
+        sessionStorage.removeItem('pendingBugReport');
+        return pending;
+      }
       case 'get_status': return structuredClone(status);
       case 'cancel_operation':
         if (status.progress) {

@@ -48,8 +48,8 @@ function App() {
     window.addEventListener('drop', stayInLauncher);
     return () => { window.removeEventListener('dragover', stayInLauncher); window.removeEventListener('drop', stayInLauncher); };
   }, []);
-  const [reportOpen, setReportOpen] = React.useState(false);
-  const [reportLoaded, setReportLoaded] = React.useState(false);
+  const [report, setReport] = React.useState<'closed' | 'manual' | { kind: 'bug' } | null>(null);
+  const [startupReady, setStartupReady] = React.useState(false);
   const reportTrigger = React.useRef<HTMLButtonElement>(null);
   const [tab,setTab]=React.useState<'play'|'server'|'settings'|{serverId:string}>('play');
   const shell=React.useRef<HTMLDivElement>(null);
@@ -57,6 +57,22 @@ function App() {
   const [status,setStatus]=React.useState<Status|null>(null);
   const {notifications,notify,remove}=useNotifications();
   const showError=React.useCallback((message:string)=>notify(message,'error'),[notify]);
+  React.useEffect(() => {
+    let disposed = false;
+    const receive = async () => {
+      if (disposed) return;
+      const requested = await invoke<boolean>('take_bug_report_request');
+      if (requested) setReport({ kind: 'bug' });
+      return requested;
+    };
+    const subscription = listen('bug-report-requested', () => void receive().catch(error => showError(String(error))));
+    void subscription.then(receive).then(requested => {
+      if (!disposed && !requested) setStartupReady(true);
+    }).catch(error => {
+      if (!disposed) { setStartupReady(true); showError(String(error)); }
+    });
+    return () => { disposed = true; void subscription.then(unlisten => unlisten(), () => {}); };
+  }, [showError]);
   const showNotice=React.useCallback((message:string)=>notify(message,'success'),[notify]);
   const [active,setActive]=React.useState(false);
   const [serverActions,setServerActions]=React.useState<Partial<Record<string,LocalServerAction>>>({});
@@ -97,6 +113,7 @@ function App() {
     launcherStatus:setUpdateStatus,
   }),[refresh]);
   React.useEffect(()=>{
+    if (!startupReady) return;
     let disposed=false;
     const subscription=listen<JobProgress>('progress',event=>{if(!disposed)receiveProgress(event.payload);});
     const challengeSubscription=listen<{code:string;verificationUri:string;expiresAt:number}>('device-challenge',event=>{if(!disposed){setCodeCopied(false);setChallenge(event.payload);}});
@@ -106,7 +123,7 @@ function App() {
     }).catch(error=>{if(!disposed){const message=String(error);showError(message);setPackPreparation({state:'failed',version:null,message,detail:null});}});
     const interval=setInterval(()=>{refresh().catch(()=>{});},1500);
     return ()=>{disposed=true;clearInterval(interval);void subscription.then(unlisten=>unlisten());void challengeSubscription.then(unlisten=>unlisten());};
-  },[refresh,receiveProgress,startSession,acceptPreparation,showError]);
+  },[startupReady,refresh,receiveProgress,startSession,acceptPreparation,showError]);
   const accountError=status?.accountError??null;
   const reportedAccountError=React.useRef<string|null>(null);
   React.useEffect(()=>{
@@ -224,7 +241,7 @@ function App() {
       </nav>}
       <div className="sidebar-bottom">
         <Button ref={reportTrigger} variant="ghost" size="sm" className="report-trigger" aria-haspopup="dialog"
-          onClick={() => { setReportLoaded(true); setReportOpen(true); }}><MessageSquarePlus/>Report an issue</Button>
+          onClick={() => setReport('manual')}><MessageSquarePlus/>Report an issue</Button>
         <SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
@@ -321,7 +338,8 @@ function App() {
       </main>
       {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></footer>}
     </div>
-    {reportLoaded && <React.Suspense fallback={null}><ReportDialog open={reportOpen} onOpenChange={setReportOpen} trigger={reportTrigger}/></React.Suspense>}
+    {report && <React.Suspense fallback={null}><ReportDialog open={report !== 'closed'} bugRequest={typeof report === 'object' ? report : null}
+      onOpenChange={open => { if (!open) { setReport('closed'); setStartupReady(true); } }} trigger={reportTrigger}/></React.Suspense>}
     <Notifications notifications={notifications} onRemove={remove}/>
     <Dialog open={choosePackVersion} onOpenChange={setChoosePackVersion}>
       <DialogContent className="sm:max-w-lg" returnFocusRef={packVersionTrigger}>

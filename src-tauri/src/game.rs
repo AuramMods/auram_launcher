@@ -80,6 +80,9 @@ impl Game {
             #[cfg(target_os = "macos")]
             &glfw,
         )?;
+        if let Ok(executable) = std::env::current_exe() {
+            command.env("AURAM_LAUNCHER_EXE", executable);
+        }
         command
             .current_dir(runtime.layout.game())
             .stdin(if input.is_some() {

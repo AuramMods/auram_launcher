@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { blankDraft, useDraft, type Draft } from './draft';
+import { blankDraft, hasContent, useDraft, type Draft } from './draft';
 import { Bug, Check, ExternalLink, Lightbulb, LoaderCircle, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
@@ -14,8 +14,14 @@ const customKey = (id: string) => 'custom:' + id;
 const accept = 'image/png,image/jpeg,image/webp,image/gif';
 const maxImage = 25 * 1024 * 1024;
 
-export default function ReportDialog({ open, onOpenChange, trigger }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: RefObject<HTMLButtonElement | null> }) {
-  const { draft, latest, update, save, storageError } = useDraft();
+type BugRequest = { kind: 'bug' };
+
+export default function ReportDialog({ open, bugRequest, onOpenChange, trigger }: { open: boolean; bugRequest: BugRequest | null; onOpenChange: (open: boolean) => void; trigger: RefObject<HTMLButtonElement | null> }) {
+  const primary = useDraft();
+  const game = useDraft('game');
+  const [separate, setSeparate] = useState(false);
+  const handled = useRef<BugRequest | null>(null);
+  const { draft, latest, update, save, storageError } = separate ? game : primary;
   const [games, setGames] = useState<string[]>([]);
   const [galleryStatus, setGalleryStatus] = useState('');
   const [error, setError] = useState('');
@@ -26,6 +32,19 @@ export default function ReportDialog({ open, onOpenChange, trigger }: { open: bo
   const submitting = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const titleInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (!open || phase) return;
+    if (!bugRequest) { setSeparate(false); return; }
+    if (handled.current === bugRequest || !primary.draft || !game.draft) return;
+    const useGame = primary.draft.kind === 'feature' || hasContent(game.draft);
+    if (separate !== useGame) { setSeparate(useGame); return; }
+    if (issue !== null) { setIssue(null); return; }
+    if (!draft) return;
+    if (draft.kind !== 'bug') update({ ...draft, kind: 'bug' });
+    setError('');
+    handled.current = bugRequest;
+    titleInput.current?.focus();
+  }, [open, bugRequest, phase, issue, primary.draft, game.draft, separate, draft, update]);
   const patch = (change: Partial<Draft>) => { if (latest.current) update({ ...latest.current, ...change }); };
   useEffect(() => {
     if (!open) return;
@@ -142,7 +161,7 @@ export default function ReportDialog({ open, onOpenChange, trigger }: { open: bo
             <div className="report-field"><label htmlFor="report-title">Title</label><Input id="report-title" ref={titleInput} value={draft.title}
               placeholder={draft.kind === 'bug' ? 'Summarize the problem' : 'Summarize your idea'} onChange={e => patch({ title: e.target.value })}/></div>
             <div className="report-field"><span id="report-description">Description</span>
-              <ReportEditor initial={draft.description} onChange={description => patch({ description })}/></div>
+              <ReportEditor key={draft.id} initial={draft.description} onChange={description => patch({ description })}/></div>
             <section className="report-field" aria-labelledby="report-screenshots">
               <div className="report-gallery-heading"><h3 id="report-screenshots">Screenshots {selected.size > 0 && <small>({selected.size} selected)</small>}</h3>
                 <Button size="sm" variant="outline" onClick={() => fileInput.current?.click()}><Plus/>Attach</Button>
