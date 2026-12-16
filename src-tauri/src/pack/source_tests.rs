@@ -240,6 +240,69 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn aurambliss_updates_shader_sources_together_and_preserves_user_files() {
+    let fixture = Fixture::new().await;
+    let params = "minecraft/shaderpacks/AuramBliss/shaders/lib/Shadow_Params.glsl";
+    let patch = "minecraft/shaderpacks/AuramBliss/shaders/world0/voxy_shadow.glsl";
+    let obsolete = "minecraft/shaderpacks/AuramBliss/shaders/obsolete.glsl";
+    let settings = "minecraft/shaderpacks/AuramBliss.txt";
+    let custom = "minecraft/shaderpacks/Custom/shaders/lib/Shadow_Params.glsl";
+    let base = fixture.snapshot(
+        "479",
+        files(&[(params, "old"), (obsolete, "old"), (settings, "defaults")]),
+        None,
+        Some(vec![]),
+    );
+    let previous = fixture.install(&base).await;
+    let client = fixture.packs.layout.client();
+    storage::atomic_write(&client.join(settings), b"my options").unwrap();
+    storage::atomic_write(&client.join(custom), b"my shader").unwrap();
+    let target = fixture.snapshot(
+        "550",
+        files(&[
+            (params, "helper"),
+            (patch, "caller"),
+            (settings, "new defaults"),
+        ]),
+        Some(&base),
+        Some(vec![
+            format!("*{params}"),
+            format!("+{patch}"),
+            format!("-{obsolete}"),
+            format!("*{settings}"),
+        ]),
+    );
+    fixture.latest(&target);
+    let job = Job::default();
+    let mut installed = fixture.packs.update(false, &job).await.unwrap();
+    assert_eq!(fs::read(client.join(patch)).unwrap(), b"caller");
+    assert_eq!(fs::read(client.join(params)).unwrap(), b"helper");
+    assert!(!client.join(obsolete).exists());
+
+    installed
+        .files
+        .insert(params.into(), previous.files[params].clone());
+    storage::write_json(&client.join(".auram-manifest.json"), &installed).unwrap();
+    storage::atomic_write(&client.join(params), b"old").unwrap();
+    let healed = fixture.packs.update(false, &job).await.unwrap();
+    assert_eq!(healed.files[params].sha, blob(b"helper"));
+    assert_eq!(fs::read(client.join(params)).unwrap(), b"helper");
+
+    storage::atomic_write(&client.join(params), b"edited").unwrap();
+    fixture.packs.update(true, &job).await.unwrap();
+    assert_eq!(fs::read(client.join(params)).unwrap(), b"helper");
+    assert!(
+        walkdir::WalkDir::new(fixture.packs.layout.root.join("backups"))
+            .into_iter()
+            .filter_map(Result::ok)
+            .any(|entry| entry.path().ends_with(params)
+                && fs::read(entry.path()).unwrap() == b"edited")
+    );
+    assert_eq!(fs::read(client.join(settings)).unwrap(), b"my options");
+    assert_eq!(fs::read(client.join(custom)).unwrap(), b"my shader");
+}
+
+#[tokio::test]
 async fn exact_release_switch_restores_pack_files_and_keeps_the_pin_at_startup() {
     let f = Fixture::new().await;
     let old = f.snapshot(

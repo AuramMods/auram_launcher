@@ -815,8 +815,16 @@ impl Packs {
         touched: Option<&BTreeSet<String>>,
     ) -> Result<Reconciliation> {
         let server = matches!(scope, ReconcileScope::Server | ReconcileScope::Runtime);
-        let restore = |path: &str| {
-            matches!(scope, ReconcileScope::ClientVersion) && versioned_client_path(path)
+        let restore = |path: &str| match scope {
+            ReconcileScope::Client => path.starts_with("minecraft/shaderpacks/AuramBliss/shaders/"),
+            ReconcileScope::ClientVersion => versioned_client_path(path),
+            ReconcileScope::Server | ReconcileScope::Runtime => false,
+        };
+        let should_inspect = |path: &str| {
+            touched.is_none_or(|paths| paths.contains(path))
+                || (restore(path)
+                    && old.and_then(|installed| installed.files.get(path))
+                        != desired.files.get(path))
         };
         source::validate_inventory(desired)?;
         storage::recover(root, transaction)?;
@@ -872,7 +880,7 @@ impl Packs {
                             }
                         })
                     });
-                    if touched.is_some_and(|paths| !paths.contains(relative)) {
+                    if !should_inspect(relative) {
                         if let Some(previous) = previous {
                             part.baseline = Some((relative.clone(), previous.clone()));
                         }
@@ -950,7 +958,7 @@ impl Packs {
         let removed = local_work::map(&obsolete, |&(relative, file)| {
             job.check()?;
             let mut part = InspectedFile::default();
-            if touched.is_some_and(|paths| !paths.contains(relative)) {
+            if !should_inspect(relative) {
                 part.baseline = Some((relative.clone(), file.clone()));
             } else {
                 let target = storage::safe_join(root, relative)?;

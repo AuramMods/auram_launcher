@@ -24,6 +24,8 @@ The expected release inventory is cached separately from the instance's ownershi
 
 Incremental updates inspect the affected managed paths. **Repair** inspects the complete selected target, including files untouched by recent releases. Repair can fetch missing content from Git for the same installed version while leaving other files in place.
 
+Updates and repair keep tracked files in `minecraft/shaderpacks/AuramBliss/shaders/` on the same release. If an older launcher kept a previous version of an include, the next update reconciles its recorded hash even when the release has not changed. Repair also restores edited shader sources and backs up the edits. Both operations preserve `AuramBliss.txt`, other shader packs and untracked files.
+
 An explicit client version switch reconciles the selected inventory file by file, including when sparse Git supplies the downloads. It restores tracked configuration, shader packs, mods, scripts, and KubeJS files to the selected release, retains backups of overwritten edits, and removes obsolete tracked paths. Untracked files outside those changed paths remain in place. A pinned launch skips the latest-pack check, and force reinstall uses the pinned version when one is set.
 
 All downloaded files are size/hash checked before activation. Git's blob SHA-1 includes its `blob <length>\0` header. Unsupported symlinks/submodules, unsafe destination names and case/Unicode-normalization collisions fail explicitly. Regular executable modes are applied to private staging copies without modifying shared cache objects.
