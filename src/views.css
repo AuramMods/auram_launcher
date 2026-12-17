@@ -76,6 +76,18 @@
 .server-console-command input { min-height:34px; }
 .server-console-error { max-height:72px; overflow:auto; }
 
+.game-log { flex-direction:column; }
+.game-log[hidden] { display:none; }
+.game-log header { display:flex; align-items:center; justify-content:space-between; padding:14px var(--gutter) 10px; }
+.game-log h1 { margin:0; font-size:21px; font-weight:550; letter-spacing:-.035em; }
+.game-log-output {
+  flex:1; min-height:0; margin:0; padding:6px var(--gutter) 12px;
+  overflow:auto; overscroll-behavior:contain; white-space:pre; overflow-wrap:normal;
+  font:11px/16px ui-monospace,SFMono-Regular,Consolas,monospace; tab-size:4; user-select:text;
+}
+.game-log-output:focus-visible { outline:1px solid var(--ring); outline-offset:-2px; }
+.game-log [role='alert'] { margin:6px var(--gutter); color:var(--destructive); font-size:12px; }
+
 @media (prefers-reduced-motion:no-preference) {
   .enter-sequence > *, .enter-section { animation:enter-up 400ms var(--ease-out-expo) backwards; }
   .enter-sequence > .server-row { animation-duration:250ms; }

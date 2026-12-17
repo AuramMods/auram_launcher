@@ -357,12 +357,55 @@ async function verifyPlay(browser, url, mockScript, status, latestPack) {
   await page.evaluate(() => window.auramFixture.finishSignIn());
   const launch = button('Launch Auram');
   await launch.waitFor();
+  const liveLog = button('Live log');
+  assert.equal(await liveLog.count(), 0);
+  await page.locator('.notification').first().waitFor({ state: 'detached' });
   await launch.click();
+  const gameLog = page.getByRole('log', { name: 'Game output' });
+  await gameLog.getByText('Waiting for latest.log…').waitFor();
+  assert.equal(await liveLog.getAttribute('aria-current'), 'page');
+  const append = async text => {
+    await page.evaluate(line => { window.auramFixture.log += line + '\n'; }, text);
+    await gameLog.getByText(text.split('\n').at(-1)).waitFor();
+  };
+  const atBottom = () => gameLog.evaluate(node => Math.abs(node.scrollHeight - node.scrollTop - node.clientHeight) <= 1);
+  await append(Array.from({ length: 100 }, (_, index) => `[Render thread/INFO] [Auram]: Loading texture ${index} ${'texture/'.repeat(24)}`).join('\n'));
+  assert(await atBottom());
+  assert(await gameLog.evaluate(node => node.scrollWidth > node.clientWidth && getComputedStyle(node).whiteSpace === 'pre' && parseFloat(getComputedStyle(node).fontSize) <= 12));
+  await capture('live-log');
+  const hold = await gameLog.evaluate(node => { node.scrollTop -= 160; node.scrollLeft = 30; return node.scrollTop; });
+  await append('Arrived while reading');
+  assert.deepEqual(await gameLog.evaluate(node => [node.scrollTop, node.scrollLeft]), [hold, 30]);
+  await button('Play').click();
+  await button('Game running').waitFor();
+  await liveLog.click();
+  await append('Arrived after switching tabs');
+  assert.deepEqual(await gameLog.evaluate(node => [node.scrollTop, node.scrollLeft]), [hold, 30]);
+  await button('Bottom').click();
+  await append('Following after button');
+  assert(await atBottom());
+  await gameLog.focus();
+  await page.keyboard.press('Home');
+  await page.waitForFunction(() => document.querySelector('[aria-label="Game output"]').scrollTop === 0);
+  await append('Still at the top');
+  assert.equal(await gameLog.evaluate(node => node.scrollTop), 0);
+  await gameLog.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await append('Following after scroll');
+  assert(await atBottom());
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await append('Following after resize');
+  assert(await atBottom());
+  await page.screenshot({ path: resolve(output, '1100-live-log.png'), animations: 'disabled' });
+  await button('Play').click();
   await button('Game running').waitFor();
   assert(await button('Game running').isDisabled());
   assert(await button('Force reinstall').isDisabled());
+  await liveLog.click();
+  await page.setViewportSize({ width: 390, height: 500 });
   await page.evaluate(() => Object.assign(window.auramFixture.status.game, { running: false, pid: null, lastExit: 'Minecraft exited with code 0.' }));
   await page.getByText('Minecraft exited with code 0.', { exact: true }).waitFor();
+  assert.equal(await liveLog.count(), 0);
+  assert.equal(await gameLog.count(), 0);
   await button('Check pack updates').click();
   await launch.waitFor();
   const versionButton = button('Change version');
@@ -1178,7 +1221,7 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
     currentPath: status.dataPath, defaultPath: status.dataPath, folderName: 'AuramLauncher', isDefault: true,
     pendingPath: null, cleanupPending: false, unavailable: null, notice: null, applicationPath: '/Applications/Auram.app', platform: 'macos',
   };
-  window.auramFixture = { calls, status, location, requestBug() {
+  window.auramFixture = { calls, status, location, log: '', requestBug() {
     sessionStorage.setItem('pendingBugReport', 'true');
     return window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'bug-report-requested', payload: null });
   } };
@@ -1196,6 +1239,10 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
         return pending;
       }
       case 'get_status': return structuredClone(status);
+      case 'game_log': {
+        const log = window.auramFixture.log;
+        return { offset: log.length, reset: args.after === null, text: log.slice(args.after ?? 0) };
+      }
       case 'cancel_operation':
         if (status.progress) {
           status.progress.state = 'cancelling';

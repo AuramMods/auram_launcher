@@ -140,7 +140,7 @@
   .brand{padding:0;font-size:13px;gap:7px}.brand img{width:25px;height:25px}
   .sidebar-bottom{margin:0;padding:0;gap:0;min-width:0;justify-self:end;max-width:100%}
   .sidebar-sign-in{font-size:11px;white-space:normal}
-  .sidebar-nav{position:fixed;z-index:21;inset:auto 0 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;background:var(--background);padding:6px 16px calc(6px + env(safe-area-inset-bottom));height:var(--tab-bar-height)}
+  .sidebar-nav{position:fixed;z-index:21;inset:auto 0 0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;background:var(--background);padding:6px 16px calc(6px + env(safe-area-inset-bottom));height:var(--tab-bar-height)}
   .nav-item{justify-content:center;flex-direction:column;gap:3px;margin:0;padding:4px 8px;font-size:11px;min-height:44px}
   .server-heading{gap:10px}
   .dialog-positioner{inset:var(--dialog-top,0px) 0 auto;height:var(--dialog-height,100dvh);padding:12px 0 0;place-items:end stretch}

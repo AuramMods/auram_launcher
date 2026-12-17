@@ -9,6 +9,7 @@ import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
 import { SidebarAccount } from '@/components/sidebar-account';
 import { ServerInstances } from '@/components/server-instances';
 import { ServerConsole } from '@/components/server-console';
+import { GameLog } from '@/components/game-log';
 import { DataLocationSettings } from '@/components/data-location';
 import { GameMemorySettings } from '@/components/game-memory';
 import { PackAtmosphere, PackHeadline } from '@/components/pack-atmosphere';
@@ -51,7 +52,7 @@ function App() {
   const [report, setReport] = React.useState<'closed' | 'manual' | { kind: 'bug' } | null>(null);
   const [startupReady, setStartupReady] = React.useState(false);
   const reportTrigger = React.useRef<HTMLButtonElement>(null);
-  const [tab,setTab]=React.useState<'play'|'server'|'settings'|{serverId:string}>('play');
+  const [tab,setTab]=React.useState<'play'|'log'|'server'|'settings'|{serverId:string}>('play');
   const shell=React.useRef<HTMLDivElement>(null);
   const bindScrollEdges=useScrollEdges(shell);
   const [status,setStatus]=React.useState<Status|null>(null);
@@ -144,7 +145,7 @@ function App() {
   }
   async function run(operation:Operation) {
     setActive(true);setProgress(null);
-    try {await invoke('run_operation',{operation});const next=await refresh();if((operation==='install'||operation==='forceReinstall')&&next.packUpdate.state==='offline')notify(next.packUpdate.message??'Pack updates unavailable. The installed version can be launched.','info');else showNotice(operation==='launch'?'Minecraft started. Auram will keep your game log.':operation==='buildServer'?'Server files are ready. Open the server folder to start it.':operation==='signIn'?'Signed in. Your session will refresh automatically.':operation==='forceReinstall'?'Auram was freshly reinstalled.':'All set.');}
+    try {await invoke('run_operation',{operation});const next=await refresh();if((operation==='install'||operation==='forceReinstall')&&next.packUpdate.state==='offline')notify(next.packUpdate.message??'Pack updates unavailable. The installed version can be launched.','info');else if(operation!=='launch')showNotice(operation==='buildServer'?'Server files are ready. Open the server folder to start it.':operation==='signIn'?'Signed in. Your session will refresh automatically.':operation==='forceReinstall'?'Auram was freshly reinstalled.':'All set.');}
     catch(e){showError(String(e));}
     finally {setActive(false);setChallenge(null);const next=await refresh().catch(()=>null);if(next&&(operation==='install'||operation==='forceReinstall'))setPackPreparation(next.packUpdate);}
   }
@@ -208,6 +209,10 @@ function App() {
   const installed=!!status?.pack;
   const pinnedPack=status?.settings.packVersion;
   const running=!!status?.game.running;
+  React.useLayoutEffect(()=>{
+    if(running)setTab('log');
+    else setTab(current=>current==='log'?'play':current);
+  },[running]);
   const beforeInstall=status!==null&&!installed;
   const browseDuringStartup=beforeInstall&&preparingPack&&!active&&!running;
   function onLocationBusyChange(inProgress:boolean) {
@@ -226,7 +231,8 @@ function App() {
   return <div className="shell" ref={shell}>
     <aside className="sidebar">
       <div className="brand"><img src={emblem} alt=""/><span>AURAM<span className="brand-label">LAUNCHER</span></span></div>
-      <nav className="sidebar-nav" aria-label="Main navigation"><EdgeGlass direction="up"/>{([{id:'play',label:'Play',icon:Gamepad2},{id:'server',label:'Servers',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=>{
+      <nav className="sidebar-nav" aria-label="Main navigation"><EdgeGlass direction="up"/>{([{id:'play',label:'Play',icon:Gamepad2},{id:'log',label:'Live log',icon:Terminal},{id:'server',label:'Servers',icon:Server},{id:'settings',label:'Settings',icon:Settings2}] as const).map(item=>{
+        if(item.id==='log'&&!running)return null;
         const selected=tab===item.id||(item.id==='server'&&consoleId!==null);
         return <button key={item.id} className={`nav-item ${selected?'selected':''}`} aria-current={selected?'page':undefined} onClick={()=>setTab(item.id)}><item.icon size={17}/>{item.label}</button>;
       })}</nav>
@@ -245,7 +251,8 @@ function App() {
         <SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
-      <main key={typeof tab==='string'?tab:'console'} className={consoleServer?'console-main':'view-scroll'} ref={consoleServer?undefined:bindScrollEdges}>
+      {running&&<GameLog key={status?.game.pid} visible={tab==='log'}/>}
+      {tab!=='log'&&<main key={typeof tab==='string'?tab:'console'} className={consoleServer?'console-main':'view-scroll'} ref={consoleServer?undefined:bindScrollEdges}>
         <div className="view-content" data-view={typeof tab==='string'?tab:'console'}>
         {tab==='play'&&<>
           <section className="pack-panel" aria-labelledby="pack-title">
@@ -335,7 +342,7 @@ function App() {
           </div>
         </>}
         </div>
-      </main>
+      </main>}
       {busy&&<footer className="activity-bar"><EdgeGlass direction="up"/><JobProgressPanel progress={progress} onCancel={()=>void action('cancel_operation')}/></footer>}
     </div>
     {report && <React.Suspense fallback={null}><ReportDialog open={report !== 'closed'} bugRequest={typeof report === 'object' ? report : null}

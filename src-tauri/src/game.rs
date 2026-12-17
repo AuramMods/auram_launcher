@@ -13,6 +13,10 @@ use std::{
     time::Duration,
 };
 
+mod log;
+use log::GameLog;
+pub use log::LogChunk;
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameStatus {
@@ -20,16 +24,43 @@ pub struct GameStatus {
     pub pid: Option<u32>,
     pub last_exit: Option<String>,
 }
+enum GameState {
+    Stopped(Option<String>),
+    Running {
+        pid: Option<u32>,
+        log: Arc<Mutex<GameLog>>,
+    },
+}
+impl Default for GameState {
+    fn default() -> Self {
+        Self::Stopped(None)
+    }
+}
 #[derive(Clone, Default)]
 pub struct Game {
-    pub status: Arc<Mutex<GameStatus>>,
+    state: Arc<Mutex<GameState>>,
 }
 impl Game {
     pub fn status(&self) -> GameStatus {
-        self.status
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
+            GameState::Stopped(last_exit) => GameStatus {
+                last_exit: last_exit.clone(),
+                ..GameStatus::default()
+            },
+            GameState::Running { pid, .. } => GameStatus {
+                running: true,
+                pid: *pid,
+                last_exit: None,
+            },
+        }
+    }
+    pub fn read_log(&self, after: Option<u64>) -> Result<LogChunk> {
+        let log = match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
+            GameState::Stopped(_) => return Ok(LogChunk::default()),
+            GameState::Running { log, .. } => log.clone(),
+        };
+        let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+        log.read(after).context("Unable to read latest.log")
     }
     pub async fn launch(
         &self,
@@ -95,6 +126,14 @@ impl Game {
             .kill_on_drop(false);
         #[cfg(windows)]
         command.creation_flags(0x08000000);
+        let secrets = Arc::new(vec![
+            session.minecraft_token.clone(),
+            session.refresh_token.clone(),
+        ]);
+        let log = GameLog::new(
+            runtime.layout.game().join("logs/latest.log"),
+            secrets.clone(),
+        );
         let mut child = command.spawn().context("Unable to start Minecraft")?;
         crate::java_bridge::feed(&mut child, input).await?;
         let stdout = child.stdout.take().context("Minecraft output missing")?;
@@ -102,16 +141,11 @@ impl Game {
             .stderr
             .take()
             .context("Minecraft error output missing")?;
-        *self.status.lock().unwrap_or_else(|e| e.into_inner()) = GameStatus {
-            running: true,
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = GameState::Running {
             pid: child.id(),
-            last_exit: None,
+            log: Arc::new(Mutex::new(log)),
         };
-        let state = self.status.clone();
-        let secrets = vec![
-            session.minecraft_token.clone(),
-            session.refresh_token.clone(),
-        ];
+        let state = self.state.clone();
         tokio::spawn(async move {
             let (status, one, two) = tokio::join!(
                 child.wait(),
@@ -130,11 +164,7 @@ impl Game {
             } else {
                 message
             };
-            *state.lock().unwrap_or_else(|e| e.into_inner()) = GameStatus {
-                running: false,
-                pid: None,
-                last_exit: Some(message),
-            };
+            *state.lock().unwrap_or_else(|e| e.into_inner()) = GameState::Stopped(Some(message));
         });
         tokio::time::sleep(Duration::from_secs(2)).await;
         let status = self.status();

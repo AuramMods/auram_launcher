@@ -970,13 +970,17 @@ pub(crate) async fn copy_log(
     secrets: &[String],
 ) -> Result<()> {
     let mut lines = BufReader::new(reader).lines();
-    while let Some(mut line) = lines.next_line().await? {
-        for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
-            line = line.replace(secret, "[REDACTED]");
-        }
+    while let Some(line) = lines.next_line().await? {
+        let line = redact_log(line, secrets);
         writeln!(file.lock().unwrap_or_else(|e| e.into_inner()), "{line}")?;
     }
     Ok(())
+}
+pub(crate) fn redact_log(mut text: String, secrets: &[String]) -> String {
+    for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
+        text = text.replace(secret, "[REDACTED]");
+    }
+    text
 }
 #[cfg(test)]
 mod tests {

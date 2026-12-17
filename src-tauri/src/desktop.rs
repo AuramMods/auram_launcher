@@ -151,6 +151,17 @@ fn get_status(backend: tauri::State<Backend>) -> Result<Status, String> {
     status(backend.core()?.as_ref()).map_err(|e| format!("{e:#}"))
 }
 #[tauri::command]
+async fn game_log(
+    backend: tauri::State<'_, Backend>,
+    after: Option<u64>,
+) -> Result<crate::game::LogChunk, String> {
+    let game = backend.core()?.game.clone();
+    tokio::task::spawn_blocking(move || game.read_log(after))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("{error:#}"))
+}
+#[tauri::command]
 fn retry_initialize(backend: tauri::State<Backend>) -> Result<(), String> {
     let mut value = backend.0.lock().unwrap_or_else(|e| e.into_inner());
     if value.is_err() {
@@ -590,6 +601,7 @@ pub fn run() {
             crate::reports::recover_pack_issue,
             crate::reports::open_pack_issue,
             get_status,
+            game_log,
             prepare_pack_update,
             list_pack_versions,
             switch_client_version,
