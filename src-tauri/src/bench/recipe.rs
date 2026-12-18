@@ -113,7 +113,7 @@ pub struct Suite {
     pub scenes: Vec<String>,
 }
 
-fn identifier(name: &str) -> bool {
+pub(super) fn identifier(name: &str) -> bool {
     (1..=72).contains(&name.len())
         && name.starts_with(|letter: char| letter.is_ascii_lowercase())
         && name.bytes().all(|byte| {
@@ -203,6 +203,7 @@ impl Scene {
             self.requires.iter().all(|item| match item.as_str() {
                 "terrain" => self.fixture != Fixture::Frontier,
                 "meshes" => true,
+                "lod" => self.fixture == Fixture::Terrain && self.margin <= 32 && period <= 300_000,
                 "productive" => self.fixture == Fixture::Factory,
                 "destination" => self.fixture == Fixture::Crossing,
                 "portalViews" => matches!(self.fixture, Fixture::Mirrors | Fixture::Crossing),

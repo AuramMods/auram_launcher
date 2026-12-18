@@ -6,6 +6,7 @@ mod process;
 pub mod recipe;
 mod recovery;
 mod results;
+pub mod snapshot;
 mod stage;
 
 use crate::{
@@ -62,6 +63,7 @@ pub struct Run {
     pub takes: Vec<recipe::Take>,
     pub accept_eula: bool,
     pub account: Account,
+    pub author: Option<String>,
     pub terrain: Option<Terrain>,
     pub snapshot: Option<PathBuf>,
     pub variant: experiment::Variant,
@@ -120,14 +122,23 @@ impl Runner {
             budget.saturating_sub(server).clamp(3072, 12288)
         };
         let online = matches!(run.account, Account::Launcher);
-        if run.terrain.is_none() {
+        if run.terrain.is_none() && run.author.is_none() {
             recipe::validate(&run.takes, run.headless)?;
+            ensure!(
+                run.snapshot.is_none() || run.takes[0].scene.fixture != recipe::Fixture::Frontier,
+                "Run frontier travel without a snapshot"
+            );
             experiment::save(run, None)?;
+        }
+        if let Some(id) = &run.author {
+            ensure!(recipe::identifier(id), "Invalid scene name");
+            fs::create_dir_all(run.output.join("recipes/scenes"))?;
+            fs::create_dir_all(run.output.join("recipes/suites"))?;
         }
         for index in 0..run.takes.len() {
             fs::create_dir(run.output.join(format!("take-{}", index + 1)))?;
         }
-        let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed()});
+        let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed(),"author":run.author});
         storage::write_json(&run.output.join("plan.json"), &plan)?;
         let ready = self.runtime.ensure(Versions::read(&run.pack)?, job).await?;
         let session = if !run.headless {
@@ -178,6 +189,15 @@ impl Runner {
         let evidence = |name: &str| -> Result<Value> {
             storage::read_json(&run.output.join(format!("{name}.json")))
         };
+        if let Some(id) = &run.author {
+            let recipes = run.output.join("recipes");
+            recipe::Catalog::read(&recipes)?.resolve(std::slice::from_ref(id), false)?;
+            fs::File::open(run.output.join("world/level.dat"))
+                .context("Authoring server did not save")?;
+            return Ok(
+                json!({"schema":1,"status":"complete","completion":evidence("server-done")?,"recipes":recipes,"world":run.output.join("world")}),
+            );
+        }
         if let Some(terrain) = &run.terrain {
             ensure!(
                 run.output.join("world/level.dat").is_file(),

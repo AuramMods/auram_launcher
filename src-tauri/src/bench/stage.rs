@@ -40,9 +40,25 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
     let game = root.join("client");
     if let Some(snapshot) = &run.snapshot {
         let _lease = snapshot_lease(snapshot)?;
-        let dest = if run.terrain.is_some() {
+        let meta: serde_json::Value =
+            storage::read_json(&storage::safe_join(snapshot, "inputs.json")?)?;
+        ensure!(
+            meta["seed"] == run.seed(),
+            "Snapshot and scenario seeds differ"
+        );
+        let dest = if run.terrain.is_some() || run.author.is_some() {
             run.output.join("world")
         } else {
+            let summary: serde_json::Value =
+                storage::read_json(&storage::safe_join(snapshot, "summary.json")?)?;
+            ensure!(
+                summary["status"] == "complete",
+                "Resume terrain preparation before benchmarking this snapshot"
+            );
+            storage::write_json(
+                &run.output.join("snapshot.json"),
+                &serde_json::json!({"completion":summary["completion"],"worldSha256":summary["worldSha256"],"archiveSha256":summary["archiveSha256"],"buildSha256":meta["buildSha256"]}),
+            )?;
             host.join("world")
         };
         let source = storage::safe_join(snapshot, "world")?.canonicalize()?;

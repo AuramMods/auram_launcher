@@ -47,7 +47,7 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
             build.insert(path, hash);
         }
     }
-    if run.terrain.is_some() && run.snapshot.is_some() {
+    if (run.terrain.is_some() || run.author.is_some()) && run.snapshot.is_some() {
         world = inventory(&run.output.join("world"), job)?;
         world.remove("session.lock");
     }
@@ -63,6 +63,16 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
     let flow =
         storage::read_optional::<serde_json::Value>(&root.join("client/config/auramflow.json"))?;
     let world_hash = (!world.is_empty()).then(|| digest(&world)).transpose()?;
+    if let Some(snapshot) =
+        storage::read_optional::<serde_json::Value>(&run.output.join("snapshot.json"))?
+    {
+        if let Some(expected) = snapshot["worldSha256"].as_str() {
+            ensure!(
+                world_hash.as_deref() == Some(expected),
+                "Snapshot contents changed since import"
+            );
+        }
+    }
     let build_hash = digest(&build)?;
     storage::write_json(
         &run.output.join("inputs.json"),
@@ -73,7 +83,7 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
             "launcherVersion":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH
         }),
     )?;
-    if run.terrain.is_none() {
+    if run.terrain.is_none() && run.author.is_none() {
         super::experiment::save(
             run,
             Some(super::experiment::Identity {

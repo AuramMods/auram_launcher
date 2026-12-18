@@ -34,6 +34,7 @@ pub(super) fn summarize(root: &Path, take: &super::recipe::Take, headless: bool)
         summary["frames"] = window.capture(&root.join("frames.csv"), true)?;
         summary["display"] = read("display")?;
         summary["startup"] = read("warmed")?;
+        summary["lod"] = read("lod")?;
         if take.scene.assertions.contains_key("moving") {
             ensure!(
                 counters["motion"].as_u64().unwrap_or_default() > 0,

@@ -26,6 +26,7 @@ anyhow = "1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
 directories = "6"
+flate2 = "1"
 futures-util = "0.3"
 hex = "0.4"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
@@ -44,6 +45,7 @@ toml = "0.8"
 url = "2"
 walkdir = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+zstd = { version = "0.13", default-features = false }
 tauri = { version = "2", optional = true, features = [] }
 tauri-plugin-opener = { version = "2", optional = true }
 tauri-plugin-updater = { version = "2", optional = true }

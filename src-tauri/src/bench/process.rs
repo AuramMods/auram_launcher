@@ -209,7 +209,7 @@ impl Trial<'_> {
                 .context("No benchmark player profile")?;
             server_args.insert(1, format!("-Daurambench.player={}", profile.name));
         }
-        if self.run.terrain.is_some() {
+        if self.run.terrain.is_some() || self.run.author.is_some() {
             server_args.extend(["--universe".into(), out.to_string_lossy().into_owned()]);
         }
         self.job.progress("bench", "Starting local server", 0, 0);

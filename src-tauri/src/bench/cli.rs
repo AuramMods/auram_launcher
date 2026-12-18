@@ -27,6 +27,36 @@ enum Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    Author {
+        id: String,
+        #[command(flatten)]
+        common: Common,
+    },
+    Package {
+        snapshot: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long)]
+        compare_gzip: bool,
+    },
+    Import {
+        archive: PathBuf,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    Fetch {
+        url: String,
+        #[arg(long)]
+        bytes: u64,
+        #[arg(long)]
+        sha256: String,
+        #[arg(long)]
+        data: Option<PathBuf>,
+        #[arg(long)]
+        output: PathBuf,
+    },
     List {
         #[arg(long)]
         pack: Option<PathBuf>,
@@ -155,7 +185,34 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
         candidate: None,
     };
     let mut replay = None;
+    let mut author = None;
     let (common, hidden, seconds, warmup, terrain, takes, headless) = match command {
+        Action::Author { id, common } => {
+            ensure!(super::recipe::identifier(&id), "Use a lowercase scene ID");
+            author = Some(id);
+            (common, false, 86400, 0, None, Vec::new(), false)
+        }
+        Action::Package {
+            snapshot,
+            output,
+            compare_gzip,
+        } => return super::snapshot::package(&snapshot, &output, compare_gzip, job),
+        Action::Import {
+            archive,
+            sha256,
+            output,
+        } => return super::snapshot::import(&archive, &sha256, &output, job),
+        Action::Fetch {
+            url,
+            bytes,
+            sha256,
+            data,
+            output,
+        } => {
+            let layout = data.map(Layout::new).unwrap_or_else(Layout::discover)?;
+            let archive = super::snapshot::fetch(&layout, &url, bytes, &sha256, job).await?;
+            return super::snapshot::import(&archive, &sha256, &output, job);
+        }
         Action::List { pack, recipes } => {
             let root = recipes.unwrap_or_else(|| {
                 pack.unwrap_or_else(|| PathBuf::from("."))
@@ -276,6 +333,7 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
         duration: Duration::from_secs(seconds),
         warmup: Duration::from_secs(warmup),
         account,
+        author,
         terrain,
         snapshot,
         variant: Variant {
