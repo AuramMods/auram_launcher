@@ -5,6 +5,7 @@ import { listen } from '@tauri-apps/api/event';
 import { ArrowDownToLine, ArrowRight, MessageSquarePlus, Check, FolderOpen, Gamepad2, History, LoaderCircle, Play, RefreshCw, Server, Settings2, Terminal, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { JobProgressPanel } from '@/components/job-progress';
+import { Benchmark } from '@/components/benchmark';
 import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
 import { SidebarAccount } from '@/components/sidebar-account';
 import { ServerInstances } from '@/components/server-instances';
@@ -76,6 +77,7 @@ function App() {
   }, [showError]);
   const showNotice=React.useCallback((message:string)=>notify(message,'success'),[notify]);
   const [active,setActive]=React.useState(false);
+  const [benchmarking,setBenchmarking]=React.useState(false);
   const [serverActions,setServerActions]=React.useState<Partial<Record<string,LocalServerAction>>>({});
   const [serverErrors,setServerErrors]=React.useState<Partial<Record<string,string>>>({});
   const [serverEula,setServerEula]=React.useState<ServerEulaPrompt|null>(null);
@@ -256,18 +258,20 @@ function App() {
         <div className="view-content" data-view={typeof tab==='string'?tab:'console'}>
         {tab==='play'&&<>
           <section className="pack-panel" aria-labelledby="pack-title">
-            <PackAtmosphere paused={running}/>
+            <PackAtmosphere paused={running||benchmarking}/>
             <div className="pack-heading">
               <div className="pack-symbol"><img src={emblem} alt=""/></div>
               <span className="eyebrow">Minecraft 1.20.1 · Forge</span>
               <h1 id="pack-title">Auram</h1>
-              <PackHeadline paused={running}/>
+              <PackHeadline paused={running||benchmarking}/>
             </div>
             <div className="pack-footer">
               <Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(!installed?'install':!status?.account?'signIn':'launch');}}>
                 {busy?<LoaderCircle className="motion-safe:animate-spin"/>:running?<Check/>:packUpdateFailed?<RefreshCw/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}
                 {playLabel}{!busy&&!running&&!packUpdateFailed&&<ArrowRight className="play-arrow"/>}
               </Button>
+              <Benchmark disabled={busy||running||!status} signedIn={!!status?.account} progress={progress}
+                onRunning={setBenchmarking} onSignIn={()=>void run('signIn')}/>
               <div className="pack-state" role="status" data-error={packUpdateFailed||undefined}>
                 {status?.pack&&<strong>{status.pack.name}</strong>}<span>{playStatus}</span>
               </div>

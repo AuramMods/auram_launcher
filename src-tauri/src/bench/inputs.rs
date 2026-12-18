@@ -94,10 +94,19 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
             graphics.insert(name, fs_text(&path)?);
         }
     }
+    let visual_options = if run.headless {
+        None
+    } else {
+        let options = fs_text(&root.join("client/options.txt"))?;
+        Some(serde_json::to_value(super::provision::visual_options(
+            &options,
+        ))?)
+    };
+    let release = storage::read_optional::<serde_json::Value>(&run.pack.join("release.json"))?;
     storage::write_json(
         &run.output.join("inputs.json"),
         &json!({
-            "schema":1, "versions":versions,"buildSha256":build_hash,"files":build,"graphics":graphics,"cpu":brand,
+            "schema":1, "versions":versions,"release":release,"buildSha256":build_hash,"files":build,"graphics":graphics,"options":visual_options,"cpu":brand,
             "seed":run.seed(),"worldSha256":world_hash,"probes":probes,"flow":flow,
             "excludedMods":["portalix","touch_n_motion","dynamic-fps"],
             "launcherVersion":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH

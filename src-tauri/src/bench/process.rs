@@ -43,11 +43,20 @@ pub(super) fn explain_exit(out: &Path, error: anyhow::Error) -> anyhow::Error {
             .metadata()
             .map_or(0, |meta| meta.len().saturating_sub(65536));
         let mut tail = Vec::new();
-        if file.seek(SeekFrom::Start(offset)).is_ok()
-            && file.read_to_end(&mut tail).is_ok()
-            && String::from_utf8_lossy(&tail).contains("java.lang.OutOfMemoryError")
-        {
+        if file.seek(SeekFrom::Start(offset)).is_err() || file.read_to_end(&mut tail).is_err() {
+            continue;
+        }
+        let log = String::from_utf8_lossy(&tail);
+        if log.contains("java.lang.OutOfMemoryError") {
             return error.context(format!("The benchmark {side} ran out of JVM memory. Check plan.json for heap sizes; retry with a smaller view distance or a smaller scene"));
+        }
+        if side == "server" && log.contains("lost connection: This server requires the Adapt mod") {
+            return error.context("The server did not receive the Adapt handshake. Close other game instances and retry. If it repeats, check the client and server mod versions in inputs.json");
+        }
+    }
+    if let Ok(message) = phase(out, "server") {
+        if message.contains("Timed out:") {
+            return error.context(message);
         }
     }
     error
@@ -60,6 +69,43 @@ fn phase(out: &Path, side: &str) -> Result<String> {
         .and_then(|data| data["phase"].as_str())
         .unwrap_or("Starting")
         .into())
+}
+
+fn progress(run: &Run, stage: &str) -> Result<(String, u64)> {
+    let Some((position, _)) = stage.split_once('/') else {
+        return Ok((stage.into(), 0));
+    };
+    let Some(index) = position
+        .parse::<usize>()
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        .filter(|index| *index < run.takes.len())
+    else {
+        return Ok((stage.into(), 0));
+    };
+    let elapsed = run.takes[..index]
+        .iter()
+        .map(|take| take.duration_ms / 1000)
+        .sum::<u64>();
+    let path = run.output.join(format!("take-{}/window.json", index + 1));
+    if let Some(window) = storage::read_optional::<super::results::Window>(&path)? {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos() as u64;
+        let done = now.min(window.end_ns).saturating_sub(window.start_ns) / 1_000_000_000;
+        if now < window.start_ns {
+            return Ok((format!("{stage} · Synchronizing clocks"), elapsed));
+        }
+        let remaining = window.end_ns.saturating_sub(now).div_ceil(1_000_000_000);
+        if remaining > 0 {
+            return Ok((
+                format!("{stage} · {remaining}s left in scene"),
+                elapsed + done,
+            ));
+        }
+        return Ok((stage.into(), elapsed + done));
+    }
+    Ok((stage.into(), elapsed))
 }
 
 pub(super) fn timeout_reason(out: &Path) -> String {
@@ -108,10 +154,7 @@ impl Children {
         #[cfg(windows)]
         command.creation_flags(0x08000000);
         let mut child = command.spawn().with_context(|| format!("Start {side}"))?;
-        storage::write_json(
-            &out.join(format!("{side}-pid.json")),
-            &child.id().context("Missing child process ID")?,
-        )?;
+        super::recovery::record_child(out, side, child.id().context("Missing child process ID")?)?;
         java_bridge::feed(&mut child, input).await?;
         let stdout = child.stdout.take().context("Missing stdout")?;
         let stderr = child.stderr.take().context("Missing stderr")?;
@@ -214,7 +257,21 @@ impl Trial<'_> {
             .local_addr()?
             .port();
         let seed = self.run.seed();
-        fs::write(host.join("server.properties"),format!("server-ip=127.0.0.1\nserver-port={port}\nonline-mode={online}\nmax-players=1\nallow-flight=true\nlevel-seed={seed}\nview-distance=6\nsimulation-distance=4\nmax-tick-time=-1\nspawn-protection=0\n"))?;
+        let options = if self.run.headless {
+            String::new()
+        } else {
+            fs::read_to_string(game.join("options.txt"))?
+        };
+        let distance = |key: &str, minimum| {
+            options
+                .lines()
+                .find_map(|line| line.strip_prefix(key)?.parse::<u32>().ok())
+                .unwrap_or(minimum)
+                .clamp(minimum, 32)
+        };
+        let view = distance("renderDistance:", 6);
+        let simulation = distance("simulationDistance:", 4);
+        fs::write(host.join("server.properties"),format!("server-ip=127.0.0.1\nserver-port={port}\nonline-mode={online}\nmax-players=1\nallow-flight=true\nlevel-seed={seed}\nview-distance={view}\nsimulation-distance={simulation}\nmax-tick-time=-1\nspawn-protection=0\n"))?;
         let mut server_args = vec![
             GC_LOG.into(),
             "-Xms1G".into(),
@@ -236,6 +293,7 @@ impl Trial<'_> {
         if self.run.terrain.is_some() || self.run.author.is_some() {
             server_args.extend(["--universe".into(), out.to_string_lossy().into_owned()]);
         }
+        self.job.phase("bench", "Benchmark", true);
         self.job.progress("bench", "Starting local server", 0, 0);
         children
             .launch(
@@ -296,7 +354,10 @@ impl Trial<'_> {
             }
             let mut current = phase(out, "server")?;
             if started {
-                current.push_str(&format!(" · {}", phase(out, "client")?));
+                let client = phase(out, "client")?;
+                if current != client {
+                    current.push_str(&format!(" · {client}"));
+                }
             }
             if self.run.terrain.is_some() {
                 if let Some(data) =
@@ -308,8 +369,18 @@ impl Trial<'_> {
                     }
                 }
             }
+            let (current, seconds) = progress(self.run, &current)?;
             if last != current {
-                self.job.progress("bench", &current, 0, 0);
+                self.job.progress(
+                    "bench",
+                    &current,
+                    seconds,
+                    if self.run.takes.is_empty() {
+                        0
+                    } else {
+                        self.run.duration.as_secs()
+                    },
+                );
                 last = current;
             }
             sleep(Duration::from_millis(250)).await;
@@ -376,9 +447,16 @@ impl Trial<'_> {
             }
         }
         args.push(main.into());
+        game_args.extend(["--quickPlayMultiplayer".into(), format!("127.0.0.1:{port}")]);
+        #[cfg(unix)]
+        if self.run.hidden {
+            args.extend(game_args);
+            let mut command = Command::new(&self.ready.java);
+            command.arg("@/dev/fd/0");
+            return Ok((command, Some(runtime::argfile(&args).into_bytes())));
+        }
         storage::atomic_write(&game.join("jvm.args"), runtime::argfile(&args).as_bytes())?;
         game_args.insert(0, "@jvm.args".into());
-        game_args.extend(["--quickPlayMultiplayer".into(), format!("127.0.0.1:{port}")]);
         if self.run.hidden {
             java_bridge::command(&self.ready.java, &game_args)
         } else {
@@ -396,6 +474,24 @@ impl Trial<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disconnect_retains_the_server_reason_without_copying_chat() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let message =
+            || explain_exit(dir.path(), anyhow::anyhow!("DisconnectedScreen")).to_string();
+        storage::write_json(
+            &dir.path().join("server-stage.json"),
+            &serde_json::json!({"phase":"Timed out: Waiting for visible meshes"}),
+        )?;
+        assert!(message().contains("visible meshes"));
+        fs::write(
+            dir.path().join("server.log"),
+            "private lost connection: This server requires the Adapt mod",
+        )?;
+        assert!(message().contains("Adapt handshake") && !message().contains("private"));
+        Ok(())
+    }
 
     #[test]
     fn memory_failure_explains_the_side_without_echoing_private_logs() -> Result<()> {

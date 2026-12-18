@@ -199,47 +199,7 @@ pub async fn build_release(
     resolve_dependencies(packs, &full, &mut desired, metadata, old.as_ref(), job).await?;
     let payload = desired.clone();
     let versions = Versions::read_file(&packs.file(&full, "mmc-pack.json", job).await?)?;
-    let java = runtime.java(job).await?;
-    job.phase("server-forge", "Forge server", false);
-    job.progress("server", "Verifying Forge server runtime", 0, 0);
-    let installer = runtime.installer(&versions, job).await?;
-    let cache = packs.layout.root.join("cache/server").join(format!(
-        "{}-{}-{}",
-        versions.minecraft,
-        versions.forge,
-        runtime.platform.key()
-    ));
-    let snapshot = cache.join(".verified.json");
-    if !snapshot.exists() || !runtime::checked_snapshot(&cache, &snapshot, job).await? {
-        let staging = cache.with_extension("staging");
-        if staging.exists() {
-            fs::remove_dir_all(&staging)?;
-        }
-        fs::create_dir_all(&staging)?;
-        job.progress("server", "Installing Forge server runtime", 0, 0);
-        runtime::run_logged(
-            &java,
-            &[
-                "-jar".into(),
-                installer.to_string_lossy().into(),
-                "--installServer".into(),
-                staging.to_string_lossy().into(),
-            ],
-            &staging,
-            &packs.layout.root.join("logs/forge-server.log"),
-            job,
-            &[],
-        )
-        .await?;
-        runtime::record_snapshot(&staging, &staging.join(".verified.json"), &[], job).await?;
-        if cache.exists() {
-            fs::remove_dir_all(&cache)?;
-        }
-        fs::create_dir_all(cache.parent().context("Server cache parent missing")?)?;
-        fs::rename(staging, &cache)?;
-    }
-    write_start_scripts(&cache, &java, &versions)?;
-    runtime::record_snapshot(&cache, &snapshot, &[], job).await?;
+    let cache = ensure_server_runtime(packs, runtime, &versions, job).await?;
     let import_packs = packs.clone();
     let import_cache = cache.clone();
     let import_job = job.clone();
@@ -322,6 +282,71 @@ pub async fn build_release(
         1,
     );
     Ok(())
+}
+pub(crate) async fn ensure_server_runtime(
+    packs: &Packs,
+    runtime: &Runtime,
+    versions: &Versions,
+    job: &Job,
+) -> Result<std::path::PathBuf> {
+    let java = runtime.java(job).await?;
+    job.phase("server-forge", "Forge server", false);
+    job.progress("server", "Verifying Forge server runtime", 0, 0);
+    let installer = runtime.installer(versions, job).await?;
+    let cache = packs.layout.root.join("cache/server").join(format!(
+        "{}-{}-{}",
+        versions.minecraft,
+        versions.forge,
+        runtime.platform.key()
+    ));
+    let parent = cache.parent().context("Server cache parent missing")?;
+    fs::create_dir_all(parent)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(parent.join("install.lock"))?;
+    loop {
+        job.check()?;
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(std::fs::TryLockError::WouldBlock) => {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let snapshot = cache.join(".verified.json");
+    if !snapshot.exists() || !runtime::checked_snapshot(&cache, &snapshot, job).await? {
+        let pending = tempfile::Builder::new()
+            .prefix("forge-")
+            .tempdir_in(parent)?;
+        let staging = pending.path();
+        job.progress("server", "Installing Forge server runtime", 0, 0);
+        runtime::run_logged(
+            &java,
+            &[
+                "-jar".into(),
+                installer.to_string_lossy().into(),
+                "--installServer".into(),
+                staging.to_string_lossy().into(),
+            ],
+            staging,
+            &packs.layout.root.join("logs/forge-server.log"),
+            job,
+            &[],
+        )
+        .await?;
+        runtime::record_snapshot(staging, &staging.join(".verified.json"), &[], job).await?;
+        if cache.exists() {
+            fs::remove_dir_all(&cache)?;
+        }
+        fs::rename(staging, &cache)?;
+    }
+    write_start_scripts(&cache, &java, versions)?;
+    runtime::record_snapshot(&cache, &snapshot, &[], job).await?;
+    Ok(cache)
 }
 fn write_start_scripts(root: &Path, java: &Path, versions: &Versions) -> Result<()> {
     // Dedicated-server defaults stay independent of the client's 9/20 GiB policy.

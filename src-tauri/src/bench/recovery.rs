@@ -33,15 +33,32 @@ pub fn status(output: &Path) -> Result<Value> {
     )
 }
 
-pub(super) fn children_stopped(output: &Path) -> Result<()> {
+fn start_time(number: u32) -> Option<u64> {
     let mut processes = System::new();
+    let pid = Pid::from_u32(number);
+    processes.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+    processes.process(pid).map(|process| process.start_time())
+}
+
+pub(super) fn record_child(output: &Path, side: &str, number: u32) -> Result<()> {
+    storage::write_json(&output.join(format!("{side}-pid.json")), &number)?;
+    if let Some(started) = start_time(number).filter(|stamp| *stamp != 0) {
+        storage::write_json(&output.join(format!("{side}-started.json")), &started)?;
+    }
+    Ok(())
+}
+
+pub(super) fn children_stopped(output: &Path) -> Result<()> {
     for side in ["client", "server"] {
         let file = storage::safe_join(output, &format!("{side}-pid.json"))?;
         if let Some(number) = storage::read_optional::<u32>(&file)? {
-            let pid = Pid::from_u32(number);
-            processes.refresh_processes(ProcessesToUpdate::Some(&[pid]), true);
+            let Some(actual) = start_time(number) else {
+                continue;
+            };
+            let marker = storage::safe_join(output, &format!("{side}-started.json"))?;
+            let recorded = storage::read_optional::<u64>(&marker)?;
             ensure!(
-                processes.process(pid).is_none(),
+                actual != 0 && recorded.is_some_and(|stamp| stamp != 0 && stamp != actual),
                 "{side} process {number} is still present; wait for it to exit"
             );
         }
@@ -83,6 +100,15 @@ pub fn recover(output: &Path, data: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reused_pid_does_not_lock_an_old_snapshot() -> Result<()> {
+        let output = tempfile::tempdir()?;
+        record_child(output.path(), "server", std::process::id())?;
+        assert!(children_stopped(output.path()).is_err());
+        storage::write_json(&output.path().join("server-started.json"), &1u64)?;
+        children_stopped(output.path())
+    }
 
     #[test]
     fn recovery_requires_exclusive_ownership_and_is_idempotent() -> Result<()> {

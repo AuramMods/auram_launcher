@@ -4,6 +4,8 @@ Native Tauri 2 launcher for the Auram Minecraft 1.20.1 Forge pack. Supports Appl
 
 The launcher icon uses the purple Auram mark on an OLED-black background. The game uses the pack's purple unicorn and its own native application identity. `pnpm icons` regenerates both icon sets. See [native game branding](docs/GAME_BRANDING.md).
 
+Choose **Benchmark** beside **Play** to run the three-minute suite. See [AuramBench](docs/BENCHMARK.md) for repeatable agent runs, QA exports and custom factory tours.
+
 ## Development
 
 Install Node 24, pnpm 11.15.1, Rust 1.93 or newer, and the native Tauri prerequisites: Xcode Command Line Tools on macOS; Microsoft C++ build tools and WebView2 on Windows.

@@ -5,6 +5,8 @@ pub mod deploy;
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]
+mod desktop_bench;
+#[cfg(feature = "desktop")]
 mod desktop_location;
 #[cfg(feature = "desktop")]
 mod desktop_servers;

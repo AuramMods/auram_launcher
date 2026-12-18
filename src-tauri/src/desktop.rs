@@ -63,7 +63,7 @@ impl Core {
             server_inspections: crate::inspection::Inspections::default(),
         })
     }
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         self.settings
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -120,6 +120,17 @@ pub struct Status {
     client_path: String,
 }
 fn status(core: &Core) -> Result<Status> {
+    #[cfg(feature = "qa")]
+    let account = if crate::desktop_bench::fixture() {
+        Ok(Some(Profile {
+            name: "AuramQA".into(),
+            uuid: "c7dad607797a4dd7b7f41d6d187aa2bc".into(),
+            xuid: "0".into(),
+        }))
+    } else {
+        core.auth.profile()
+    };
+    #[cfg(not(feature = "qa"))]
     let account = core.auth.profile();
     let account_error = account
         .as_ref()
@@ -567,7 +578,10 @@ fn open_folder(
 pub fn run() {
     let request = BugReportRequest::default();
     request.receive(std::env::args_os());
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "qa")]
+    let builder = crate::desktop_bench::qa_driver(builder);
+    let app = builder
         .manage(request)
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             let report_bug = app.state::<BugReportRequest>().receive(args);
@@ -584,7 +598,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if let Ok(core) = window.state::<Backend>().core() {
-                    if core.game.status().running || core.local_servers.active() {
+                    if crate::desktop_bench::active(&core) {
+                        api.prevent_close();
+                        core.jobs.cancel();
+                    } else if core.game.status().running || core.local_servers.active() {
                         api.prevent_close();
                         let _ = window.hide();
                     }
@@ -601,6 +618,9 @@ pub fn run() {
             crate::reports::recover_pack_issue,
             crate::reports::open_pack_issue,
             get_status,
+            crate::desktop_bench::run_benchmark,
+            crate::desktop_bench::benchmark_history,
+            crate::desktop_bench::benchmark_files,
             game_log,
             prepare_pack_update,
             list_pack_versions,
@@ -637,7 +657,10 @@ pub fn run() {
         }
         tauri::RunEvent::ExitRequested { api, .. } => {
             if let Ok(core) = handle.state::<Backend>().core() {
-                if core.game.status().running || core.local_servers.active() {
+                if crate::desktop_bench::active(&core) {
+                    api.prevent_exit();
+                    core.jobs.cancel();
+                } else if core.game.status().running || core.local_servers.active() {
                     api.prevent_exit();
                 }
             }

@@ -11,7 +11,7 @@ await mkdir(output, { recursive: true });
 const traceOnly = process.env.AURAM_TRACE_ONLY === '1';
 const recordMotion = process.env.AURAM_RECORD_MOTION === '1';
 const scenario = process.env.AURAM_UI_SCENARIO || 'all';
-assert(['all', 'play', 'servers', 'settings', 'edges', 'reports'].includes(scenario), `Unknown UI scenario: ${scenario}`);
+assert(['all', 'play', 'servers', 'settings', 'edges', 'reports', 'benchmark'].includes(scenario), `Unknown UI scenario: ${scenario}`);
 const root = resolve(process.env.AURAM_UI_ROOT || '.');
 const server = await createServer({ root, cacheDir: resolve(output, 'vite-cache'), server: { port: 0, hmr: false, fs: { allow: [root, resolve('node_modules')] } } });
 await server.listen();
@@ -171,6 +171,7 @@ try {
       const url = server.resolvedUrls.local[0];
       if (scenario === 'all' || scenario === 'reports') await verifyReports(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'play') await verifyPlay(browser, url, mockScript, status, pack);
+      if (scenario === 'all' || scenario === 'benchmark') await verifyBenchmark(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'servers') await verifyServerLifecycle(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'settings') await verifySettings(browser, url, mockScript, status);
       if (scenario === 'all' || scenario === 'edges') {
@@ -285,6 +286,51 @@ async function verifyReports(browser, url, mockScript, status) {
     await waitForBug();
     assert.equal(await title.inputValue(), '');
     assert.equal(await page.evaluate(() => window.auramFixture.calls.some(call => call.cmd === 'create_pack_issue')), false);
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+}
+
+async function verifyBenchmark(browser, url, mockScript, status) {
+  for (const [width, height, colorScheme] of [[390, 500, 'dark'], [1100, 760, 'light']]) {
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme });
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.setDefaultTimeout(8000);
+    await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(status)});` });
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
+    const button = name => page.getByRole('button', { name, exact: true });
+    const dialog = page.getByRole('dialog');
+    const capture = async state => {
+      await page.screenshot({ path: resolve(output, `${width}-benchmark-${state}.png`), animations: 'disabled' });
+      assert(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth && node.clientHeight <= innerHeight));
+    };
+    await button('Launch Auram').waitFor();
+    await button('Benchmark').press('Enter');
+    await button('Start benchmark').waitFor();
+    await capture('start');
+    await button('Start benchmark').click();
+    await dialog.getByRole('progressbar').waitFor();
+    await page.keyboard.press('Escape');
+    await button('Cancel benchmark').click();
+    await dialog.getByText('Benchmark cancelled').waitFor();
+    await button('Retry').click();
+    await dialog.getByText('The local server stopped unexpectedly').waitFor();
+    await capture('failure');
+    await button('Retry').click();
+    await button('Run again').waitFor();
+    assert.equal(await dialog.getByText(/Previous:/).count(), 3);
+    await capture('results');
+    await button('Export QA').click();
+    await dialog.getByText(/Saved Auram-QA-test.zip/).waitFor();
+    await button('Open folder').click();
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.textContent?.trim() === 'Benchmark');
+    assert(await button('Launch Auram').isEnabled());
+    const calls = await page.evaluate(() => window.auramFixture.calls);
+    assert.deepEqual(calls.filter(call => call.cmd === 'benchmark_files').map(call => call.args.export), [true, false]);
+    assert.equal(calls.filter(call => call.cmd === 'run_benchmark' && call.args.agree).length, 3);
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -1226,6 +1272,8 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
     return window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'bug-report-requested', payload: null });
   } };
   let completeSignIn;
+  let cancelBenchmark;
+  let attempts = 0;
   let nextServerId = 0;
   let failedInspection = false;
   const acceptedServerDirectories = new Set();
@@ -1239,11 +1287,28 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
         return pending;
       }
       case 'get_status': return structuredClone(status);
+      case 'benchmark_history': return {latest: null, previous: null};
+      case 'run_benchmark': {
+        attempts += 1;
+        if (attempts === 1) return new Promise((resolve, reject) => { cancelBenchmark = () => reject('Benchmark cancelled'); });
+        if (attempts === 2) throw 'The local server stopped unexpectedly';
+        const latest = {
+          id: 'fixture', pack: '2083', width: 1920, height: 1080, hidden: false,
+          display: {renderer: 'NVIDIA GeForce RTX 5090', shader: 'AuramBliss', shaderActive: true},
+          scenes: ['Overworld flyby', 'Working factory', 'Fast camera turns'].map(title => ({
+            title, native: 48, real: 47, generated: 70, presented: 117, tick: 10, tps: 20, p99: 54,
+          })),
+        };
+        return {latest, previous: {...latest, id: 'prior'}};
+      }
+      case 'benchmark_files': return args.export ? 'Auram-QA-test.zip' : '';
       case 'game_log': {
         const log = window.auramFixture.log;
         return { offset: log.length, reset: args.after === null, text: log.slice(args.after ?? 0) };
       }
       case 'cancel_operation':
+        cancelBenchmark?.();
+        cancelBenchmark = undefined;
         if (status.progress) {
           status.progress.state = 'cancelling';
           status.progress.revision += 1;

@@ -1,5 +1,24 @@
 # Launcher redesign verification
 
+## Benchmark
+
+Use `AURAM_UI_SCENARIO=benchmark node scripts/ui-smoke.mjs bench-benchmark` with the Playwright setup described here. This checks the dialog, focus, cancellation, failure, retry, results and export routing on fixture IPC. Run the Play scenario too. It does not run Minecraft.
+
+For actual macOS IPC and rendering in a background-only test, use a clean disposable data root, never a player directory. The following is for a tester who accepts the Minecraft EULA. It launches the real frontend against a QA-only identity and private loopback server, not a Microsoft session or a visible display. Allow time for initial pack downloads and both JVMs. No build with `qa` should ship.
+
+```sh
+pnpm frontend:build && node scripts/package-game-helper.mjs
+export TAURI_CONFIG='{"identifier":"art.arcane.auram.benchmarkQA","app":{"windows":[{"label":"main","title":"Auram Bench QA","visible":false,"focus":false,"width":1100,"height":760,"dragDropEnabled":false}]}}'
+cargo build --manifest-path src-tauri/Cargo.toml --features qa,tauri/custom-protocol --bin auram-launcher
+unset TAURI_CONFIG
+export AURAM_QA_DATA_DIR="$(mktemp -d)"
+AURAM_QA_UPDATE_URL=http://127.0.0.1:1/fixture AURAM_BENCH_QA=1 AURAM_QA_BENCH_EULA=true src-tauri/target/debug/auram-launcher
+```
+
+Check `qa.log` for `benchmark_ui` stages and `exported:`, then `benchmarks/run-*/summary.json` for all three scenes and the local QA ZIP for just the reviewed report. Confirm both child JVMs exited. For manual platform verification use the production build, sign in, choose Benchmark beside Play and start a foreground run. Check resolution, shader, focus, frame/tick results, export and a comparable rerun. Cancel a subsequent run and check that **Play** still starts normally with unchanged settings.
+
+## General launcher checks
+
 Baseline: `8f0d8d8`, with browser fixtures introduced in `0646d08`. The fixture serves the real frontend with a disposable Tauri IPC mock. A recorded command checks routing, not the command's native outcome. The native appearance change updates Tauri configuration and permissions without changing Rust source.
 
 ## Where actions moved

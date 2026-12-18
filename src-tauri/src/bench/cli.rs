@@ -27,6 +27,10 @@ enum Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    Provision {
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
     Analyze {
         run: PathBuf,
     },
@@ -145,7 +149,7 @@ struct Variations {
 #[derive(clap::Args)]
 struct Common {
     #[arg(long)]
-    pack: PathBuf,
+    pack: Option<PathBuf>,
     #[arg(long)]
     data: Option<PathBuf>,
     #[arg(long)]
@@ -169,7 +173,7 @@ pub async fn main(account: Account) -> ExitCode {
                 if machine {
                     eprintln!(
                         "{}",
-                        json!({"schema":1,"event":"progress","stage":progress.message})
+                        json!({"schema":1,"event":"progress","stage":progress.message,"phase":progress.phases.get(progress.active_phase)})
                     );
                 } else {
                     eprintln!("{}", progress.message);
@@ -208,6 +212,24 @@ pub async fn main(account: Account) -> ExitCode {
     }
 }
 
+fn runner(data: Option<PathBuf>) -> Result<Runner> {
+    let layout = match data {
+        Some(root) => Layout::new(root)?,
+        None => Layout::discover()?,
+    };
+    let net = Downloader::new(&layout)?;
+    let settings = storage::read_optional(&layout.state("settings.json"))?.unwrap_or_default();
+    Ok(Runner {
+        auth: Auth::new(net.client.clone()),
+        settings,
+        runtime: Runtime {
+            layout,
+            net,
+            platform: Platform::current()?,
+        },
+    })
+}
+
 async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> {
     let mut selections = Vec::new();
     let mut variants = Variations {
@@ -221,6 +243,12 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
     let mut replay = None;
     let mut author = None;
     let (common, hidden, seconds, warmup, terrain, takes, headless) = match command {
+        Action::Provision { data } => {
+            let runner = runner(data)?;
+            let source = runner.provision(job).await?;
+            let release: Value = storage::read_json(&source.path().join("release.json"))?;
+            return Ok(json!({"schema":1,"status":"complete","release":release}));
+        }
         Action::Analyze { run } => return super::report::analyze(&run),
         Action::Export { run, output } => return super::export::export(&run, &output),
         Action::Compare {
@@ -267,11 +295,7 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             return super::snapshot::import(&archive, &sha256, &output, job);
         }
         Action::List { pack, recipes } => {
-            let root = recipes.unwrap_or_else(|| {
-                pack.unwrap_or_else(|| PathBuf::from("."))
-                    .join("performance/aurambench")
-            });
-            let catalog = super::recipe::Catalog::read(&root)?;
+            let catalog = super::provision::catalog(pack.as_deref(), recipes)?;
             return Ok(json!({"schema":2,"scenes":catalog.scenes,"suites":catalog.suites}));
         }
         Action::Status { output } => return super::recovery::status(&output),
@@ -291,8 +315,7 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             warmup,
             variations,
         } => {
-            let root = recipes.unwrap_or_else(|| common.pack.join("performance/aurambench"));
-            let catalog = super::recipe::Catalog::read(&root)?;
+            let catalog = super::provision::catalog(common.pack.as_deref(), recipes)?;
             let takes = catalog.resolve(&scenes, headless)?;
             selections = scenes;
             variants = variations;
@@ -364,22 +387,19 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             "Fixture requires --hidden and a private --data directory"
         );
     }
-    let layout = match data {
-        Some(root) => Layout::new(root)?,
-        None => Layout::discover()?,
+    ensure!(
+        accept_eula,
+        "Pass --accept-eula to accept the Minecraft EULA for this server"
+    );
+    let runner = runner(data)?;
+    let source;
+    let pack = match pack {
+        Some(root) => root.canonicalize()?,
+        None => {
+            source = runner.provision(job).await?;
+            source.path().canonicalize()?
+        }
     };
-    let net = Downloader::new(&layout)?;
-    let settings = storage::read_optional(&layout.state("settings.json"))?.unwrap_or_default();
-    let runner = Runner {
-        auth: Auth::new(net.client.clone()),
-        settings,
-        runtime: Runtime {
-            layout,
-            net,
-            platform: Platform::current()?,
-        },
-    };
-    let pack = pack.canonicalize()?;
     ensure!(
         !headless || (!variants.screenshots && variants.profile != Some(super::Profile::Client)),
         "Client evidence requires a rendering run"
