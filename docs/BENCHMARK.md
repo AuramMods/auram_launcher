@@ -45,6 +45,8 @@ Put trusted local replacement files in `replacements/mods`, `replacements/config
 
 Open `report.html` offline. `analyze RUN --json` recomputes `analysis.json` and the report from raw files without overwriting the original verdict. `export RUN --output qa.zip` exports one run. Each `take-N` has its own time window, traces and evidence. For Spark use the Auram checkout's `performance/perf inventory`, `ingest` and `report take-N` with `--root RUN`, then `info` and `top` for the corresponding source. Normalize the Render thread per frame and Server thread per tick. CPU samples use 4 ms, allocation samples use bytes. The stop marker precedes profile serialization.
 
+Check `tps` and `maxTickGapMs` alongside `tickMs` in comparisons. Tick duration measures execution. The longest gap measures time with no recorded tick executing, including either edge of the measured window and normal waits between ticks. It does not count the work of a slow tick twice. The offline timeline marks the start of the gap. Use the traces to investigate its cause.
+
 ### Prepare terrain or record a base
 
 `prepare` defaults to a 128-chunk radius. Expand to 256 or add `--dimension minecraft:the_nether --radius 64` by supplying the previous stopped preparation as `--snapshot` with a fresh output. This also resumes interrupted generation. `overworld.frontier` deliberately starts without a snapshot. `overworld.lod` separately verifies client LOD coverage. `package terrain --output terrain.abworld --compare-gzip` creates a portable Zstandard archive. `import ARCHIVE --sha256 HASH --output DIR` or `fetch HTTPS_URL --bytes SIZE --sha256 HASH --output DIR` requires independently trusted metadata. Don't send personal saves.

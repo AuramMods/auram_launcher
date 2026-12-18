@@ -70,6 +70,10 @@ fn timeline(scene: &Value) -> String {
             }
         }
     }
+    let gap = &scene["ticks"]["longestGap"];
+    if let Some(at) = gap["atMs"].as_f64() {
+        items.push((at, format!("No recorded tick · {} ms", number(&gap["ms"]))));
+    }
     for event in scene["actions"].as_array().into_iter().flatten().take(250) {
         items.push((
             offset(event),
@@ -114,6 +118,7 @@ fn section(root: &Path, index: usize, scene: &Value) -> String {
         ("Ticks / s", "/ticks/rate"),
         ("Tick p99 · ms", "/ticks/durationMs/p99"),
         ("Ticks > 50 ms", "/ticks/durationMs/over50"),
+        ("Max tick gap · ms", "/ticks/longestGap/ms"),
         ("Items / s", "/productsPerSecond"),
         ("Crossing · ms", "/transitionMs"),
     ] {

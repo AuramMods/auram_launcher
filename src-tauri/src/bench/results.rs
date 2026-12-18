@@ -114,6 +114,14 @@ impl Window {
         let mut first = None;
         let mut samples = Vec::new();
         let mut spikes = Vec::new();
+        let mut tick_end = self.start_ns;
+        let mut longest_gap = (0, 0);
+        let mut record_gap = |from: u64, until: u64| {
+            let duration = until.saturating_sub(from);
+            if duration > longest_gap.0 {
+                longest_gap = (duration, from - self.start_ns);
+            }
+        };
         let mut count = 0u64;
         for row in lines {
             let row = row?;
@@ -130,6 +138,9 @@ impl Window {
             let span = if frames {
                 previous.map(|last| (last, start - last))
             } else {
+                ensure!(start >= tick_end, "Overlapping server ticks");
+                record_gap(tick_end, start);
+                tick_end = end;
                 Some((start, end - start))
             };
             if let Some((stamp, duration)) = span {
@@ -146,12 +157,15 @@ impl Window {
         }
         let first = first.context("Empty capture")?;
         let last = previous.context("Empty capture")?;
-        Ok(
-            json!({"count":count,"rate":count as f64*1e9/(self.end_ns-self.start_ns) as f64,
+        let mut result = json!({"count":count,"rate":count as f64*1e9/(self.end_ns-self.start_ns) as f64,
             "firstDelayMs":millis(first-self.start_ns), "endGapMs":millis(self.end_ns-last),
             "spikes":spikes.into_iter().map(|(duration, offset)| json!({"atMs":millis(offset),"ms":millis(duration)})).collect::<Vec<_>>(),
-            "durationMs":distribution(samples,frames)}),
-        )
+            "durationMs":distribution(samples,frames)});
+        if !frames {
+            record_gap(tick_end, self.end_ns);
+            result["longestGap"] = json!({"ms":millis(longest_gap.0),"atMs":millis(longest_gap.1)});
+        }
+        Ok(result)
     }
 }
 
@@ -192,6 +206,24 @@ mod tests {
         assert_eq!(frames["rate"], 10.0);
         assert_eq!(ticks["durationMs"]["over100"], 0);
         assert_eq!(ticks["endGapMs"], 50.0);
+        assert_eq!(ticks["longestGap"]["ms"], 149.99999);
+        assert!(frames.get("longestGap").is_none());
+    }
+
+    #[test]
+    fn reports_gaps_at_window_edges_without_counting_tick_work() -> Result<()> {
+        let window = Window {
+            start_ns: 100_000_000,
+            end_ns: 500_000_000,
+        };
+        let trace = b"start_ns,end_ns\n110000000,120000000\n160000000,175000000\n";
+        let ticks = window.read(&trace[..], false)?;
+        assert_eq!(ticks["longestGap"], json!({"ms":325.,"atMs":75.}));
+        let overrun = b"start_ns,end_ns\n180000000,620000000\n";
+        let ticks = window.read(&overrun[..], false)?;
+        assert_eq!(ticks["longestGap"], json!({"ms":80.,"atMs":0.}));
+        assert_eq!(ticks["durationMs"]["max"], 440.);
+        Ok(())
     }
 
     #[test]
@@ -214,6 +246,7 @@ mod tests {
             "",
             "100,99",
             "150,151\n140,160",
+            "110,140\n130,150",
             "200,201",
             "99,101",
             "101,",

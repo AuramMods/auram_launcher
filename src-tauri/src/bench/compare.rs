@@ -195,6 +195,8 @@ fn assess(
             ("tickMs", "/ticks/durationMs/mean", tick_limit),
             ("frameP99Ms", "/frames/durationMs/p99", None),
             ("tickP99Ms", "/ticks/durationMs/p99", None),
+            ("tps", "/ticks/rate", None),
+            ("maxTickGapMs", "/ticks/longestGap/ms", None),
             ("nativeFps", "/frames/rate", None),
             ("presentedFps", "/flow/presentedFps", None),
             ("generatedFps", "/flow/generatedFps", None),

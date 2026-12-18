@@ -82,6 +82,9 @@ fn scene(value: &Value) -> Value {
             data[clock]["durationMs"] = distribution(&value[clock]["durationMs"]);
         }
     }
+    if value["ticks"]["longestGap"].is_object() {
+        data["ticks"]["longestGap"] = fields(&value["ticks"]["longestGap"], &["ms", "atMs"]);
+    }
     for side in ["client", "server"] {
         if value[side].is_object() {
             data[side] = fields(
