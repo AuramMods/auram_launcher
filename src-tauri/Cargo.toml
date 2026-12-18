@@ -1,5 +1,6 @@
 [package]
 name = "auram-launcher"
+default-run = "auram-launcher"
 version = "0.0.0"
 description = "Auram Minecraft launcher"
 authors = ["AuramMods"]
@@ -11,6 +12,7 @@ name = "auram_core"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
+bench-cli = ["dep:clap"]
 qa = []
 default = ["desktop"]
 desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater", "dep:tauri-plugin-process", "dep:tauri-plugin-single-instance", "dep:tauri-plugin-clipboard-manager", "dep:tauri-plugin-dialog", "dep:image", "git2/https", "git2/vendored-openssl"]
@@ -19,6 +21,7 @@ desktop = ["dep:tauri", "dep:tauri-plugin-opener", "dep:tauri-plugin-updater", "
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+clap = {version="4", features=["derive"], optional=true}
 anyhow = "1"
 base64 = "0.22"
 chrono = { version = "0.4", features = ["serde"] }
@@ -72,6 +75,15 @@ libc = "0.2"
 axum = "0.8"
 ed25519-dalek = "2"
 blake2 = "0.10"
+
+[[bin]]
+name = "auram"
+path = "src/bin/auram.rs"
+required-features = ["bench-cli"]
+
+[[example]]
+name = "verify_bench"
+required-features = ["qa", "bench-cli"]
 
 [[example]]
 name = "verify_pack_delivery"

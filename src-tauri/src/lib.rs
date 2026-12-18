@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod bench;
 pub mod data_location;
 pub mod deploy;
 #[cfg(feature = "desktop")]

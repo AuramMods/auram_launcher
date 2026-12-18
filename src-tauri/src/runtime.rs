@@ -186,6 +186,22 @@ impl Runtime {
         relative: &str,
         job: &Job,
     ) -> Result<String> {
+        self.server_argfile_in(
+            directory,
+            relative,
+            &self.layout.state("server-launch"),
+            job,
+        )
+        .await
+    }
+
+    pub(crate) async fn server_argfile_in(
+        &self,
+        directory: &Path,
+        relative: &str,
+        scratch: &Path,
+        job: &Job,
+    ) -> Result<String> {
         if self.platform == Platform::MacArm {
             let original = storage::safe_join(directory, relative)?;
             let content = fs::read_to_string(&original).context("Read Forge launch arguments")?;
@@ -203,10 +219,7 @@ impl Runtime {
                     .many_named(downloads, job, "macOS server libraries")
                     .await?;
                 let key = hex::encode(sha2::Sha256::digest(original.to_string_lossy().as_bytes()));
-                let config = self
-                    .layout
-                    .state("server-launch")
-                    .join(format!("{key}.args"));
+                let config = scratch.join(format!("{key}.args"));
                 storage::atomic_write(&config, content.as_bytes())?;
                 return Ok(format!("@{}", config.display()));
             }
@@ -406,13 +419,32 @@ impl Runtime {
         session: &Credentials,
         settings: &Settings,
     ) -> Result<Vec<String>> {
+        self.arguments_for(
+            ready,
+            session,
+            settings,
+            &self.layout.game(),
+            self.layout
+                .runtime()
+                .join("natives")
+                .join(self.platform.key()),
+        )
+    }
+
+    pub(crate) fn arguments_for(
+        &self,
+        ready: &Ready,
+        session: &Credentials,
+        settings: &Settings,
+        game_dir: &Path,
+        natives: PathBuf,
+    ) -> Result<Vec<String>> {
         let profile = session
             .profile
             .as_ref()
             .context("Minecraft account missing")?;
         let runtime = self.layout.runtime();
         let libraries = runtime.join("libraries");
-        let natives = runtime.join("natives").join(self.platform.key());
         fs::create_dir_all(&natives)?;
         let mut paths = BTreeMap::new();
         for meta in [&ready.vanilla, &ready.forge] {
@@ -469,10 +501,7 @@ impl Runtime {
             ("user_properties", "{}".into()),
             ("version_name", ready.versions.forge_id()),
             ("version_type", "release".into()),
-            (
-                "game_directory",
-                self.layout.game().to_string_lossy().into(),
-            ),
+            ("game_directory", game_dir.to_string_lossy().into()),
             (
                 "assets_root",
                 runtime.join("assets").to_string_lossy().into(),
@@ -535,7 +564,7 @@ impl Runtime {
         output.extend(crate::launch_options::configured_jvm_arguments(
             settings.memory,
         )?);
-        output.extend(crate::game_branding::jvm_arguments(&self.layout.game())?);
+        output.extend(crate::game_branding::jvm_arguments(game_dir)?);
         output.push(
             ready.forge["mainClass"]
                 .as_str()
@@ -832,7 +861,7 @@ pub(crate) async fn record_snapshot(
     })
     .await
 }
-fn file_sha256(path: &Path) -> Result<String> {
+pub(crate) fn file_sha256(path: &Path) -> Result<String> {
     let mut hash = sha2::Sha256::new();
     let mut input = fs::File::open(path)?;
     let mut buffer = [0u8; 65536];
