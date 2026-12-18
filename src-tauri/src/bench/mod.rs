@@ -1,13 +1,17 @@
 #[cfg(feature = "bench-cli")]
 pub mod cli;
+pub mod compare;
 pub mod experiment;
+pub mod export;
 mod inputs;
 mod process;
 pub mod recipe;
 mod recovery;
+pub mod report;
 mod results;
 pub mod snapshot;
 mod stage;
+mod telemetry;
 
 use crate::{
     auth::{Auth, Credentials},
@@ -51,8 +55,29 @@ pub struct Terrain {
     pub radius: u16,
 }
 
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "bench-cli", derive(clap::ValueEnum))]
+#[serde(rename_all = "kebab-case")]
+pub enum Profile {
+    #[default]
+    Clean,
+    Both,
+    Client,
+    Server,
+    Alloc,
+}
+
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Diagnostics {
+    pub profile: Profile,
+    pub screenshots: bool,
+    pub jfr: bool,
+}
+
 #[derive(Clone)]
 pub struct Run {
+    pub diagnostics: Diagnostics,
     pub pack: PathBuf,
     pub assets: PathBuf,
     pub output: PathBuf,
@@ -96,14 +121,19 @@ impl Runner {
         let summary = run.output.join("summary.json");
         storage::write_json(&summary, &json!({"schema":1,"status":"incomplete"}))?;
         let result = self.execute(&run, job).await;
-        match &result {
-            Ok(value) => storage::write_json(&summary, value)?,
-            Err(error) => storage::write_json(
-                &summary,
-                &json!({"schema":1,"status":if job.cancel.is_cancelled(){"cancelled"}else{"incomplete"},"error":format!("{error:#}")}),
-            )?,
+        let mut saved = match &result {
+            Ok(value) => value.clone(),
+            Err(error) => {
+                json!({"schema":2,"status":if job.cancel.is_cancelled(){"cancelled"}else{"incomplete"},"error":format!("{error:#}"),"output":run.output,"scenes":report::partial(&run)})
+            }
+        };
+        if !run.takes.is_empty() {
+            if let Err(error) = report::write(&run.output, &saved) {
+                saved["reportError"] = json!(format!("{error:#}"));
+            }
         }
-        result
+        storage::write_json(&summary, &saved)?;
+        result.map(|_| saved)
     }
 
     async fn execute(&self, run: &Run, job: &Job) -> Result<Value> {
@@ -114,7 +144,7 @@ impl Runner {
         let server = if run.terrain.is_some() {
             (total / 2).clamp(3072, 32768)
         } else {
-            (budget * 2 / 5).clamp(2048, 8192)
+            (budget * 2 / 5).clamp(2048, 12288)
         };
         let client = if run.headless {
             0
@@ -139,6 +169,10 @@ impl Runner {
             fs::create_dir(run.output.join(format!("take-{}", index + 1)))?;
         }
         let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed(),"author":run.author});
+        let mut plan = plan;
+        plan["profile"] = json!(run.diagnostics.profile);
+        plan["screenshots"] = json!(run.diagnostics.screenshots);
+        plan["jfr"] = json!(run.diagnostics.jfr);
         storage::write_json(&run.output.join("plan.json"), &plan)?;
         let ready = self.runtime.ensure(Versions::read(&run.pack)?, job).await?;
         let session = if !run.headless {
@@ -184,8 +218,16 @@ impl Runner {
                 saved.display()
             )));
         }
+        for side in ["server", "client"] {
+            let log = root.join(side).join("bench-gc.log");
+            if log.exists() {
+                fs::copy(log, run.output.join(format!("{side}-gc.log")))?;
+            }
+        }
         temp.close().context("Remove benchmark scratch directory")?;
-        result?;
+        if let Err(error) = result {
+            return Err(process::explain_exit(&run.output, error));
+        }
         let evidence = |name: &str| -> Result<Value> {
             storage::read_json(&run.output.join(format!("{name}.json")))
         };
@@ -224,13 +266,14 @@ impl Runner {
         for (index, take) in run.takes.iter().enumerate() {
             let folder = format!("take-{}", index + 1);
             let root = run.output.join(&folder);
-            let result = results::summarize(&root, take, run.headless)
+            let mut result = results::summarize(&root, take, run.headless, run.diagnostics)
                 .with_context(|| format!("{folder} {}", take.scene.id))?;
+            result["take"] = json!(index + 1);
             storage::write_json(&root.join("summary.json"), &result)?;
             scenes.push(result);
         }
         Ok(
-            json!({"schema":2,"status":"complete","scenes":scenes,"headless":run.headless,"hidden":run.hidden,"fixture":!online,"output":run.output}),
+            json!({"schema":2,"status":"complete","scenes":scenes,"headless":run.headless,"hidden":run.hidden,"fixture":!online,"output":run.output,"diagnostics":run.diagnostics}),
         )
     }
 }

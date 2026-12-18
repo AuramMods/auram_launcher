@@ -7,7 +7,12 @@ use std::{
     path::Path,
 };
 
-pub(super) fn summarize(root: &Path, take: &super::recipe::Take, headless: bool) -> Result<Value> {
+pub(super) fn summarize(
+    root: &Path,
+    take: &super::recipe::Take,
+    headless: bool,
+    diagnostics: super::Diagnostics,
+) -> Result<Value> {
     let read = |name: &str| crate::storage::read_json::<Value>(&root.join(format!("{name}.json")));
     let window: Window = crate::storage::read_json(&root.join("window.json"))?;
     ensure!(
@@ -22,6 +27,11 @@ pub(super) fn summarize(root: &Path, take: &super::recipe::Take, headless: bool)
         .context("Missing workload counters")?
         .clone();
     let mut summary = json!({"schema":2,"id":take.scene.id,"title":take.scene.title,"revision":take.scene.revision,"window":window,"ticks":ticks,"prepared":read("prepared")?,"headless":headless});
+    if let Some(suite) = &take.suite {
+        summary["suite"] = json!(suite);
+    }
+    summary["server"] = super::telemetry::sampler(root, &window, "server", diagnostics)?;
+    summary["actions"] = read("actions")?;
     if !headless {
         let client = read("client-done")?;
         ensure!(client["lost"] == 0, "Lost client samples");
@@ -35,6 +45,12 @@ pub(super) fn summarize(root: &Path, take: &super::recipe::Take, headless: bool)
         summary["display"] = read("display")?;
         summary["startup"] = read("warmed")?;
         summary["lod"] = read("lod")?;
+        ensure!(client["flowLost"] == 0, "Missing or lost AuramFlow samples");
+        summary["client"] = super::telemetry::sampler(root, &window, "client", diagnostics)?;
+        summary["flow"] = super::telemetry::flow(root, &window)?;
+        if diagnostics.screenshots {
+            summary["captures"] = super::telemetry::captures(root, &window)?;
+        }
         if take.scene.assertions.contains_key("moving") {
             ensure!(
                 counters["motion"].as_u64().unwrap_or_default() > 0,
@@ -97,6 +113,7 @@ impl Window {
         let mut previous = None;
         let mut first = None;
         let mut samples = Vec::new();
+        let mut spikes = Vec::new();
         let mut count = 0u64;
         for row in lines {
             let row = row?;
@@ -109,12 +126,19 @@ impl Window {
             );
             if let Some(last) = previous {
                 ensure!(start > last, "Non-monotonic clock");
-                if frames {
-                    samples.push(start - last);
-                }
             }
-            if !frames {
-                samples.push(end - start);
+            let span = if frames {
+                previous.map(|last| (last, start - last))
+            } else {
+                Some((start, end - start))
+            };
+            if let Some((stamp, duration)) = span {
+                samples.push(duration);
+                if spikes.len() < 8 || spikes.last().is_some_and(|&(slow, _)| duration > slow) {
+                    spikes.push((duration, stamp - self.start_ns));
+                    spikes.sort_unstable_by(|left, right| right.0.cmp(&left.0));
+                    spikes.truncate(8);
+                }
             }
             first.get_or_insert(start);
             previous = Some(start);
@@ -125,6 +149,7 @@ impl Window {
         Ok(
             json!({"count":count,"rate":count as f64*1e9/(self.end_ns-self.start_ns) as f64,
             "firstDelayMs":millis(first-self.start_ns), "endGapMs":millis(self.end_ns-last),
+            "spikes":spikes.into_iter().map(|(duration, offset)| json!({"atMs":millis(offset),"ms":millis(duration)})).collect::<Vec<_>>(),
             "durationMs":distribution(samples,frames)}),
         )
     }

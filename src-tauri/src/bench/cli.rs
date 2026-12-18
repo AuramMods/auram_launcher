@@ -27,6 +27,26 @@ enum Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    Analyze {
+        run: PathBuf,
+    },
+    Export {
+        run: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+    },
+    Compare {
+        baseline: PathBuf,
+        candidate: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        baseline_condition: usize,
+        #[arg(long, default_value_t = 1)]
+        candidate_condition: usize,
+        #[arg(long)]
+        max_frame_ms_regression: Option<f64>,
+        #[arg(long)]
+        max_tick_ms_regression: Option<f64>,
+    },
     Author {
         id: String,
         #[command(flatten)]
@@ -108,6 +128,12 @@ enum Action {
 
 #[derive(clap::Args)]
 struct Variations {
+    #[arg(long, value_enum)]
+    profile: Option<super::Profile>,
+    #[arg(long)]
+    screenshots: bool,
+    #[arg(long)]
+    jfr: bool,
     #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u16).range(1..=32))]
     repeat: u16,
     #[arg(long, value_enum, value_delimiter = ',')]
@@ -164,7 +190,12 @@ pub async fn main(account: Account) -> ExitCode {
             } else {
                 println!("{value:#}");
             }
-            ExitCode::SUCCESS
+            match value["status"].as_str() {
+                Some("regression") => ExitCode::from(4),
+                Some("incomplete" | "inconclusive") => ExitCode::from(3),
+                Some("cancelled") => ExitCode::from(130),
+                _ => ExitCode::SUCCESS,
+            }
         }
         Err(error) => {
             let cancelled = job.cancel.is_cancelled();
@@ -180,6 +211,9 @@ pub async fn main(account: Account) -> ExitCode {
 async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> {
     let mut selections = Vec::new();
     let mut variants = Variations {
+        profile: None,
+        screenshots: false,
+        jfr: false,
         repeat: 1,
         settings: Vec::new(),
         candidate: None,
@@ -187,6 +221,25 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
     let mut replay = None;
     let mut author = None;
     let (common, hidden, seconds, warmup, terrain, takes, headless) = match command {
+        Action::Analyze { run } => return super::report::analyze(&run),
+        Action::Export { run, output } => return super::export::export(&run, &output),
+        Action::Compare {
+            baseline,
+            candidate,
+            baseline_condition,
+            candidate_condition,
+            max_frame_ms_regression,
+            max_tick_ms_regression,
+        } => {
+            return super::compare::compare(
+                &baseline,
+                &candidate,
+                baseline_condition,
+                candidate_condition,
+                max_frame_ms_regression,
+                max_tick_ms_regression,
+            )
+        }
         Action::Author { id, common } => {
             ensure!(super::recipe::identifier(&id), "Use a lowercase scene ID");
             author = Some(id);
@@ -253,6 +306,11 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             mut variations,
         } => {
             let recorded = Manifest::read(&manifest, only)?;
+            if variations.profile.is_none() {
+                variations.profile = Some(recorded.diagnostics.profile);
+                variations.screenshots |= recorded.diagnostics.screenshots;
+                variations.jfr |= recorded.diagnostics.jfr;
+            }
             if variations.settings.is_empty() {
                 variations.settings.push(recorded.settings);
             }
@@ -322,7 +380,16 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
         },
     };
     let pack = pack.canonicalize()?;
+    ensure!(
+        !headless || (!variants.screenshots && variants.profile != Some(super::Profile::Client)),
+        "Client evidence requires a rendering run"
+    );
     let run = Run {
+        diagnostics: super::Diagnostics {
+            profile: variants.profile.unwrap_or_default(),
+            screenshots: variants.screenshots,
+            jfr: variants.jfr,
+        },
         assets: pack.join("tools/aurambench/build/libs"),
         pack,
         output,

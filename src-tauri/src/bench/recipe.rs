@@ -102,6 +102,15 @@ pub struct Scene {
 pub struct Take {
     pub scene: Scene,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suite: Option<SuiteRevision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuiteRevision {
+    pub id: String,
+    pub revision: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,6 +242,12 @@ impl Scene {
 
 impl Take {
     pub fn validate(&self, headless: bool) -> Result<()> {
+        if let Some(suite) = &self.suite {
+            ensure!(
+                identifier(&suite.id) && suite.revision > 0,
+                "Invalid suite revision"
+            );
+        }
         self.scene
             .validate()
             .with_context(|| format!("Invalid scene {}", self.scene.id))?;
@@ -351,6 +366,10 @@ impl Catalog {
                 };
                 let take = Take {
                     scene,
+                    suite: self.suites.get(selection).map(|suite| SuiteRevision {
+                        id: suite.id.clone(),
+                        revision: suite.revision,
+                    }),
                     duration_ms: seconds.checked_mul(1000).context("Duration overflow")?,
                 };
                 takes.push(take);
@@ -423,6 +442,10 @@ mod tests {
         )?;
         let catalog = Catalog::read(root.path())?;
         let takes = catalog.resolve(&["trial".into()], false)?;
+        assert_eq!(takes[0].suite.as_ref().unwrap().revision, 1);
+        assert!(catalog.resolve(&["flight".into()], false)?[0]
+            .suite
+            .is_none());
         assert_eq!(takes[0].duration_ms, 2000);
         assert_eq!(takes[1].duration_ms, 4000);
         assert_eq!(takes[0].scene.route[1].at_ms, 4000);

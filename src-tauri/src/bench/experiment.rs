@@ -37,6 +37,8 @@ pub struct Identity {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(default)]
+    pub diagnostics: super::Diagnostics,
     pub schema: u32,
     pub selections: Vec<String>,
     pub takes: Vec<recipe::Take>,
@@ -76,6 +78,7 @@ impl Manifest {
 pub(super) fn save(run: &Run, identity: Option<Identity>) -> Result<()> {
     let candidate = storage::read_optional(&run.output.join("candidate.json"))?.unwrap_or_default();
     let manifest = Manifest {
+        diagnostics: run.diagnostics,
         schema: 1,
         takes: run.takes.clone(),
         selections: run.selections.clone(),

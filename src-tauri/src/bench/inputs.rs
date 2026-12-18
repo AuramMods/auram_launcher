@@ -74,10 +74,30 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
         }
     }
     let build_hash = digest(&build)?;
+    let mut cpu = sysinfo::System::new();
+    cpu.refresh_cpu_list(sysinfo::CpuRefreshKind::nothing());
+    let brand = cpu.cpus().first().map(|cpu| cpu.brand());
+    let mut graphics = BTreeMap::new();
+    for name in build.keys().filter(|name| {
+        name.starts_with("client/shaderpacks/")
+            && name.matches('/').count() == 2
+            && name.ends_with(".txt")
+            || matches!(
+                name.as_str(),
+                "client/config/oculus.properties"
+                    | "client/config/embeddium-options.json"
+                    | "client/config/voxy-config.json"
+            )
+    }) {
+        let path = root.join(name);
+        if path.metadata()?.len() <= 1_048_576 {
+            graphics.insert(name, fs_text(&path)?);
+        }
+    }
     storage::write_json(
         &run.output.join("inputs.json"),
         &json!({
-            "schema":1, "versions":versions,"buildSha256":build_hash,"files":build,
+            "schema":1, "versions":versions,"buildSha256":build_hash,"files":build,"graphics":graphics,"cpu":brand,
             "seed":run.seed(),"worldSha256":world_hash,"probes":probes,"flow":flow,
             "excludedMods":["portalix","touch_n_motion","dynamic-fps"],
             "launcherVersion":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH
@@ -94,6 +114,10 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
         )?;
     }
     Ok(())
+}
+
+fn fs_text(path: &Path) -> Result<String> {
+    Ok(String::from_utf8_lossy(&std::fs::read(path)?).into_owned())
 }
 
 #[cfg(test)]

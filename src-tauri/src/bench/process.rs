@@ -10,6 +10,7 @@ use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 use std::{
     fs,
+    io::Write,
     net::TcpListener,
     path::Path,
     process::Stdio,
@@ -28,6 +29,28 @@ pub(super) struct Trial<'run> {
     pub ready: &'run Ready,
     pub root: &'run Path,
     pub job: &'run Job,
+}
+
+const GC_LOG: &str = "-Xlog:gc*:file=bench-gc.log:time,uptimenanos,level,tags:filecount=0";
+
+pub(super) fn explain_exit(out: &Path, error: anyhow::Error) -> anyhow::Error {
+    use std::io::{Read, Seek, SeekFrom};
+    for side in ["server", "client"] {
+        let Ok(mut file) = fs::File::open(out.join(format!("{side}.log"))) else {
+            continue;
+        };
+        let offset = file
+            .metadata()
+            .map_or(0, |meta| meta.len().saturating_sub(65536));
+        let mut tail = Vec::new();
+        if file.seek(SeekFrom::Start(offset)).is_ok()
+            && file.read_to_end(&mut tail).is_ok()
+            && String::from_utf8_lossy(&tail).contains("java.lang.OutOfMemoryError")
+        {
+            return error.context(format!("The benchmark {side} ran out of JVM memory. Check plan.json for heap sizes; retry with a smaller view distance or a smaller scene"));
+        }
+    }
+    error
 }
 
 fn phase(out: &Path, side: &str) -> Result<String> {
@@ -193,6 +216,7 @@ impl Trial<'_> {
         let seed = self.run.seed();
         fs::write(host.join("server.properties"),format!("server-ip=127.0.0.1\nserver-port={port}\nonline-mode={online}\nmax-players=1\nallow-flight=true\nlevel-seed={seed}\nview-distance=6\nsimulation-distance=4\nmax-tick-time=-1\nspawn-protection=0\n"))?;
         let mut server_args = vec![
+            GC_LOG.into(),
             "-Xms1G".into(),
             "-XX:+ExitOnOutOfMemoryError".into(),
             format!("-Xmx{server_mib}M"),
@@ -224,7 +248,29 @@ impl Trial<'_> {
             .await?;
         let mut last = String::new();
         let mut started = false;
+        let mut system = sysinfo::System::new();
+        let mut memory = fs::File::create_new(out.join("rss.csv"))?;
+        writeln!(memory, "time_ns,side,rss_bytes")?;
+        let mut next = std::time::Instant::now();
         while !children.exited(out)? {
+            if std::time::Instant::now() >= next {
+                for (side, child) in &children.processes {
+                    if let Some(pid) = child.id().map(sysinfo::Pid::from_u32) {
+                        system.refresh_processes_specifics(
+                            sysinfo::ProcessesToUpdate::Some(&[pid]),
+                            false,
+                            sysinfo::ProcessRefreshKind::nothing().with_memory(),
+                        );
+                        if let Some(process) = system.process(pid) {
+                            let stamp = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)?
+                                .as_nanos();
+                            writeln!(memory, "{stamp},{side},{}", process.memory())?;
+                        }
+                    }
+                }
+                next = std::time::Instant::now() + Duration::from_secs(1);
+            }
             if !started && out.join("listening.json").exists() {
                 let server: Value = storage::read_json(&out.join("listening.json"))?;
                 ensure!(
@@ -297,7 +343,12 @@ impl Trial<'_> {
             .context("Missing main class")?;
         let mut game_args = args.split_off(index + 1);
         args.pop();
-        args.extend([control.into(), "-Xms1G".into(), format!("-Xmx{memory}M")]);
+        args.extend([
+            control.into(),
+            GC_LOG.into(),
+            "-Xms1G".into(),
+            format!("-Xmx{memory}M"),
+        ]);
         let assets = &self.run.assets;
         #[cfg(target_os = "macos")]
         let mut glfw = std::path::PathBuf::new();
@@ -345,6 +396,18 @@ impl Trial<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_failure_explains_the_side_without_echoing_private_logs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("server.log"),
+            "private: java.lang.OutOfMemoryError: Java heap space",
+        )?;
+        let message = explain_exit(dir.path(), anyhow::anyhow!("exit 3")).to_string();
+        assert!(message.contains("server") && !message.contains("private"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn premature_exit_keeps_failure_stage_and_redacts_log() -> Result<()> {
