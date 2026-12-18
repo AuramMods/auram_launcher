@@ -80,7 +80,7 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
         "data",
         "fancymenu_data",
     ] {
-        if run.terrain.is_some() || (name == "branding" && run.hidden) {
+        if run.headless || (name == "branding" && run.hidden) {
             continue;
         }
         if source.join(name).is_dir() {
@@ -89,7 +89,7 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
     }
     for side in [&host, &game]
         .into_iter()
-        .take(if run.terrain.is_some() { 1 } else { 2 })
+        .take(if run.headless { 1 } else { 2 })
     {
         fs::create_dir_all(side.join("mods"))?;
         fs::copy(
@@ -116,7 +116,7 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
             continue;
         }
         ensure!(entry.file_type()?.is_file(), "Not a regular mod: {name}");
-        if run.terrain.is_none() && !name.starts_with("dynamic-fps-") {
+        if !run.headless && !name.starts_with("dynamic-fps-") {
             fs::copy(entry.path(), game.join("mods").join(&filename))?;
         }
         let matches = |prefixes: &[String]| {
@@ -133,7 +133,7 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
         }
     }
     crate::server::write_eula(&host, run.accept_eula)?;
-    if run.terrain.is_some() {
+    if run.headless {
         return Ok(());
     }
     let options = fs::read_to_string(source.join("options.txt"))?;

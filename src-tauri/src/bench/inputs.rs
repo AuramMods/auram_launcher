@@ -52,7 +52,7 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
         world.remove("session.lock");
     }
     let mut probes = BTreeMap::new();
-    if run.hidden && run.terrain.is_none() {
+    if run.hidden && !run.headless {
         probes.insert("window", file_sha256(&run.assets.join("hidden.jar"))?);
         #[cfg(target_os = "macos")]
         probes.insert(
@@ -63,15 +63,27 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
     let flow =
         storage::read_optional::<serde_json::Value>(&root.join("client/config/auramflow.json"))?;
     let world_hash = (!world.is_empty()).then(|| digest(&world)).transpose()?;
+    let build_hash = digest(&build)?;
     storage::write_json(
         &run.output.join("inputs.json"),
         &json!({
-            "schema":1, "versions":versions,"buildSha256":digest(&build)?,"files":build,
-            "seed":104729,"worldSha256":world_hash,"probes":probes,"flow":flow,
+            "schema":1, "versions":versions,"buildSha256":build_hash,"files":build,
+            "seed":run.seed(),"worldSha256":world_hash,"probes":probes,"flow":flow,
             "excludedMods":["portalix","touch_n_motion","dynamic-fps"],
             "launcherVersion":env!("CARGO_PKG_VERSION"),"platform":std::env::consts::OS,"arch":std::env::consts::ARCH
         }),
-    )
+    )?;
+    if run.terrain.is_none() {
+        super::experiment::save(
+            run,
+            Some(super::experiment::Identity {
+                build: build_hash,
+                world: world_hash,
+                settings: run.variant.settings,
+            }),
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

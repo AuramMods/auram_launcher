@@ -1,4 +1,7 @@
-use super::{Account, Run, Runner};
+use super::{
+    experiment::{Manifest, Setting, Variant},
+    Account, Run, Runner,
+};
 use crate::{
     auth::Auth,
     download::Downloader,
@@ -6,7 +9,7 @@ use crate::{
     runtime::{Platform, Runtime},
     storage::{self, Layout},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 use std::{path::PathBuf, process::ExitCode, sync::Arc, time::Duration};
@@ -24,6 +27,12 @@ enum Cli {
 
 #[derive(Subcommand)]
 enum Action {
+    List {
+        #[arg(long)]
+        pack: Option<PathBuf>,
+        #[arg(long)]
+        recipes: Option<PathBuf>,
+    },
     Status {
         output: PathBuf,
     },
@@ -33,13 +42,29 @@ enum Action {
         data: Option<PathBuf>,
     },
     Run {
-        scene: String,
+        #[arg(required = true)]
+        scenes: Vec<String>,
+        #[arg(long)]
+        recipes: Option<PathBuf>,
+        #[arg(long)]
+        headless: bool,
         #[command(flatten)]
         common: Common,
         #[arg(long)]
         hidden: bool,
         #[arg(long,default_value_t=60,value_parser=clap::value_parser!(u64).range(0..=3600))]
         warmup: u64,
+        #[command(flatten)]
+        variations: Variations,
+    },
+    Replay {
+        manifest: PathBuf,
+        #[arg(long)]
+        only: Option<usize>,
+        #[command(flatten)]
+        common: Common,
+        #[command(flatten)]
+        variations: Variations,
     },
     Prepare {
         #[command(flatten)]
@@ -49,6 +74,16 @@ enum Action {
         #[arg(long, default_value = "minecraft:overworld")]
         dimension: String,
     },
+}
+
+#[derive(clap::Args)]
+struct Variations {
+    #[arg(long, default_value_t=1, value_parser=clap::value_parser!(u16).range(1..=32))]
+    repeat: u16,
+    #[arg(long, value_enum, value_delimiter = ',')]
+    settings: Vec<Setting>,
+    #[arg(long)]
+    candidate: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -113,7 +148,22 @@ pub async fn main(account: Account) -> ExitCode {
 }
 
 async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> {
-    let (common, hidden, seconds, warmup, terrain) = match command {
+    let mut selections = Vec::new();
+    let mut variants = Variations {
+        repeat: 1,
+        settings: Vec::new(),
+        candidate: None,
+    };
+    let mut replay = None;
+    let (common, hidden, seconds, warmup, terrain, takes, headless) = match command {
+        Action::List { pack, recipes } => {
+            let root = recipes.unwrap_or_else(|| {
+                pack.unwrap_or_else(|| PathBuf::from("."))
+                    .join("performance/aurambench")
+            });
+            let catalog = super::recipe::Catalog::read(&root)?;
+            return Ok(json!({"schema":2,"scenes":catalog.scenes,"suites":catalog.suites}));
+        }
         Action::Status { output } => return super::recovery::status(&output),
         Action::Recover { output, data } => {
             let layout = match data {
@@ -125,16 +175,51 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
         Action::Run {
             common,
             hidden,
-            scene,
+            scenes,
+            recipes,
+            headless,
             warmup,
+            variations,
         } => {
-            let seconds: u64 = scene
-                .strip_prefix("overworld.flyby:")
-                .and_then(|value| value.strip_suffix('s'))
-                .context("Expected overworld.flyby:<seconds>s")?
-                .parse()?;
-            ensure!((1..=86400).contains(&seconds), "Invalid duration");
-            (common, hidden, seconds, warmup, None)
+            let root = recipes.unwrap_or_else(|| common.pack.join("performance/aurambench"));
+            let catalog = super::recipe::Catalog::read(&root)?;
+            let takes = catalog.resolve(&scenes, headless)?;
+            selections = scenes;
+            variants = variations;
+            let seconds = takes.iter().map(|take| take.duration_ms / 1000).sum();
+            (common, hidden, seconds, warmup, None, takes, headless)
+        }
+        Action::Replay {
+            manifest,
+            only,
+            common,
+            mut variations,
+        } => {
+            let recorded = Manifest::read(&manifest, only)?;
+            if variations.settings.is_empty() {
+                variations.settings.push(recorded.settings);
+            }
+            ensure!(
+                recorded.candidate.is_empty() || variations.candidate.is_some(),
+                "Supply --candidate for this local build"
+            );
+            selections = recorded.selections;
+            replay = recorded.identity;
+            variants = variations;
+            let seconds = recorded
+                .takes
+                .iter()
+                .map(|take| take.duration_ms / 1000)
+                .sum();
+            (
+                common,
+                recorded.hidden,
+                seconds,
+                recorded.warmup,
+                None,
+                recorded.takes,
+                recorded.headless,
+            )
         }
         Action::Prepare {
             common,
@@ -146,6 +231,8 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             172800,
             0,
             Some(super::Terrain { dimension, radius }),
+            Vec::new(),
+            true,
         ),
     };
     let Common {
@@ -158,7 +245,7 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
     #[cfg(feature = "qa")]
     if matches!(account, Account::Fixture) {
         ensure!(
-            hidden && data.is_some(),
+            (hidden || headless) && data.is_some(),
             "Fixture requires --hidden and a private --data directory"
         );
     }
@@ -183,12 +270,25 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
         pack,
         output,
         hidden,
+        takes,
+        headless,
         accept_eula,
         duration: Duration::from_secs(seconds),
         warmup: Duration::from_secs(warmup),
         account,
         terrain,
         snapshot,
+        variant: Variant {
+            settings: Setting::Pack,
+            candidate: variants.candidate,
+        },
+        selections,
+        replay,
     };
-    runner.run(run, job).await
+    if variants.settings.is_empty() {
+        variants.settings.push(Setting::Pack);
+    }
+    runner
+        .series(run, variants.settings, variants.repeat, job)
+        .await
 }

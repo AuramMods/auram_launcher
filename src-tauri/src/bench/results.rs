@@ -7,6 +7,71 @@ use std::{
     path::Path,
 };
 
+pub(super) fn summarize(root: &Path, take: &super::recipe::Take, headless: bool) -> Result<Value> {
+    let read = |name: &str| crate::storage::read_json::<Value>(&root.join(format!("{name}.json")));
+    let window: Window = crate::storage::read_json(&root.join("window.json"))?;
+    ensure!(
+        window.end_ns.checked_sub(window.start_ns) == Some(take.duration_ms * 1_000_000),
+        "Unexpected window length"
+    );
+    let ticks = window.capture(&root.join("ticks.csv"), false)?;
+    let host = read("server-done")?;
+    ensure!(host["lost"] == 0, "Lost server samples");
+    let mut counters = host["counters"]
+        .as_object()
+        .context("Missing workload counters")?
+        .clone();
+    let mut summary = json!({"schema":2,"id":take.scene.id,"title":take.scene.title,"revision":take.scene.revision,"window":window,"ticks":ticks,"prepared":read("prepared")?,"headless":headless});
+    if !headless {
+        let client = read("client-done")?;
+        ensure!(client["lost"] == 0, "Lost client samples");
+        counters.extend(
+            client["counters"]
+                .as_object()
+                .context("Missing client counters")?
+                .clone(),
+        );
+        summary["frames"] = window.capture(&root.join("frames.csv"), true)?;
+        summary["display"] = read("display")?;
+        summary["startup"] = read("warmed")?;
+        if take.scene.assertions.contains_key("moving") {
+            ensure!(
+                counters["motion"].as_u64().unwrap_or_default() > 0,
+                "No camera movement"
+            );
+        }
+    }
+    for (key, minimum) in &take.scene.assertions {
+        let actual = counters
+            .get(key)
+            .and_then(Value::as_u64)
+            .with_context(|| format!("No evidence for {key}"))?;
+        ensure!(
+            actual >= *minimum,
+            "Expected {key} >= {minimum}, recorded {actual}"
+        );
+    }
+    if let Some(products) = counters.get("products").and_then(Value::as_u64) {
+        summary["productsPerSecond"] = json!(products as f64 * 1000. / take.duration_ms as f64);
+    }
+    if take.scene.fixture == super::recipe::Fixture::Crossing {
+        let arrival = counters["destinationns"]
+            .as_u64()
+            .context("Missing arrival timestamp")?;
+        let departure = counters["traversens"]
+            .as_u64()
+            .context("Missing traversal timestamp")?;
+        ensure!(
+            departure >= window.start_ns && arrival >= departure && arrival < window.end_ns,
+            "No usable destination frame after portal transit inside window"
+        );
+        summary["transitionMs"] = json!(millis(arrival - departure));
+    }
+    summary["counters"] = Value::Object(counters);
+    summary["status"] = json!("complete");
+    Ok(summary)
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Window {

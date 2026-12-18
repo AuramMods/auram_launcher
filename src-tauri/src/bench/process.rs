@@ -146,47 +146,6 @@ impl Children {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn premature_exit_keeps_failure_stage_and_redacts_log() -> Result<()> {
-        let out = tempfile::tempdir()?;
-        let root = out.path();
-        storage::write_json(
-            &root.join("client-stage.json"),
-            &serde_json::json!({"phase":"Waiting for terrain"}),
-        )?;
-        let mut children = Children::default();
-        let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
-        command.args([
-            if cfg!(windows) { "/c" } else { "-c" },
-            "echo sentinel-private",
-        ]);
-        children
-            .launch(
-                "client",
-                root,
-                root,
-                (command, None),
-                vec!["sentinel-private".into()],
-            )
-            .await?;
-        children.processes[0].1.wait().await?;
-        assert!(children
-            .exited(root)
-            .unwrap_err()
-            .to_string()
-            .contains("Waiting for terrain"));
-        assert!(timeout_reason(root).contains("client: Waiting for terrain"));
-        children.finish().await?;
-        let log = fs::read_to_string(root.join("client.log"))?;
-        assert!(!log.trim().is_empty() && !log.contains("sentinel-private"));
-        super::super::recovery::children_stopped(root)
-    }
-}
-
 impl Trial<'_> {
     pub async fn start(
         &self,
@@ -231,9 +190,11 @@ impl Trial<'_> {
         let port = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
             .local_addr()?
             .port();
-        fs::write(host.join("server.properties"),format!("server-ip=127.0.0.1\nserver-port={port}\nonline-mode={online}\nmax-players=1\nallow-flight=true\nlevel-seed=104729\nview-distance=6\nsimulation-distance=4\nmax-tick-time=-1\nspawn-protection=0\n"))?;
+        let seed = self.run.seed();
+        fs::write(host.join("server.properties"),format!("server-ip=127.0.0.1\nserver-port={port}\nonline-mode={online}\nmax-players=1\nallow-flight=true\nlevel-seed={seed}\nview-distance=6\nsimulation-distance=4\nmax-tick-time=-1\nspawn-protection=0\n"))?;
         let mut server_args = vec![
             "-Xms1G".into(),
+            "-XX:+ExitOnOutOfMemoryError".into(),
             format!("-Xmx{server_mib}M"),
             "-Djava.awt.headless=true".into(),
             "-Dterminal.jline=false".into(),
@@ -241,6 +202,13 @@ impl Trial<'_> {
             argfile,
             "nogui".into(),
         ];
+        if let Some(credentials) = session {
+            let profile = credentials
+                .profile
+                .as_ref()
+                .context("No benchmark player profile")?;
+            server_args.insert(1, format!("-Daurambench.player={}", profile.name));
+        }
         if self.run.terrain.is_some() {
             server_args.extend(["--universe".into(), out.to_string_lossy().into_owned()]);
         }
@@ -280,7 +248,10 @@ impl Trial<'_> {
                     .await?;
                 started = true;
             }
-            let mut current = phase(out, if started { "client" } else { "server" })?;
+            let mut current = phase(out, "server")?;
+            if started {
+                current.push_str(&format!(" · {}", phase(out, "client")?));
+            }
             if self.run.terrain.is_some() {
                 if let Some(data) =
                     storage::read_optional::<Value>(&out.join("terrain-progress.json"))?
@@ -368,5 +339,46 @@ impl Trial<'_> {
                 &glfw,
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn premature_exit_keeps_failure_stage_and_redacts_log() -> Result<()> {
+        let out = tempfile::tempdir()?;
+        let root = out.path();
+        storage::write_json(
+            &root.join("client-stage.json"),
+            &serde_json::json!({"phase":"Waiting for terrain"}),
+        )?;
+        let mut children = Children::default();
+        let mut command = Command::new(if cfg!(windows) { "cmd" } else { "sh" });
+        command.args([
+            if cfg!(windows) { "/c" } else { "-c" },
+            "echo sentinel-private",
+        ]);
+        children
+            .launch(
+                "client",
+                root,
+                root,
+                (command, None),
+                vec!["sentinel-private".into()],
+            )
+            .await?;
+        children.processes[0].1.wait().await?;
+        assert!(children
+            .exited(root)
+            .unwrap_err()
+            .to_string()
+            .contains("Waiting for terrain"));
+        assert!(timeout_reason(root).contains("client: Waiting for terrain"));
+        children.finish().await?;
+        let log = fs::read_to_string(root.join("client.log"))?;
+        assert!(!log.trim().is_empty() && !log.contains("sentinel-private"));
+        super::super::recovery::children_stopped(root)
     }
 }

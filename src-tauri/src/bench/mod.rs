@@ -1,7 +1,9 @@
 #[cfg(feature = "bench-cli")]
 pub mod cli;
+pub mod experiment;
 mod inputs;
 mod process;
+pub mod recipe;
 mod recovery;
 mod results;
 mod stage;
@@ -56,10 +58,21 @@ pub struct Run {
     pub duration: Duration,
     pub warmup: Duration,
     pub hidden: bool,
+    pub headless: bool,
+    pub takes: Vec<recipe::Take>,
     pub accept_eula: bool,
     pub account: Account,
     pub terrain: Option<Terrain>,
     pub snapshot: Option<PathBuf>,
+    pub variant: experiment::Variant,
+    pub selections: Vec<String>,
+    pub replay: Option<experiment::Identity>,
+}
+
+impl Run {
+    pub fn seed(&self) -> i64 {
+        self.takes.first().map_or(104729, |take| take.scene.seed)
+    }
 }
 
 pub struct Runner {
@@ -96,13 +109,28 @@ impl Runner {
             .system_memory_mib
             .unwrap_or(16384);
         let budget = total.saturating_mul(2) / 3;
-        let server = (budget * 2 / 5).clamp(2048, 8192);
-        let client = budget.saturating_sub(server).clamp(3072, 12288);
+        let server = if run.terrain.is_some() {
+            (total / 2).clamp(3072, 32768)
+        } else {
+            (budget * 2 / 5).clamp(2048, 8192)
+        };
+        let client = if run.headless {
+            0
+        } else {
+            budget.saturating_sub(server).clamp(3072, 12288)
+        };
         let online = matches!(run.account, Account::Launcher);
-        let plan = json!({"schema":1,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain});
+        if run.terrain.is_none() {
+            recipe::validate(&run.takes, run.headless)?;
+            experiment::save(run, None)?;
+        }
+        for index in 0..run.takes.len() {
+            fs::create_dir(run.output.join(format!("take-{}", index + 1)))?;
+        }
+        let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed()});
         storage::write_json(&run.output.join("plan.json"), &plan)?;
         let ready = self.runtime.ensure(Versions::read(&run.pack)?, job).await?;
-        let session = if run.terrain.is_none() {
+        let session = if !run.headless {
             Some(run.account.session(&self.auth, &self.settings, job).await?)
         } else {
             None
@@ -118,6 +146,7 @@ impl Runner {
         tokio::task::spawn_blocking(move || {
             let (run, root, job) = staging;
             stage::stage(&run, &root, &job)?;
+            experiment::apply(&run, &root, &job)?;
             inputs::record(&run, &root, &versions, &job)
         })
         .await??;
@@ -131,7 +160,7 @@ impl Runner {
         let mut children = process::Children::default();
         let result = tokio::select! {
             _ = job.cancel.cancelled() => Err(anyhow::anyhow!("Cancelled")),
-            result = tokio::time::timeout(run.duration + run.warmup + Duration::from_secs(900), trial.start(&mut children, session.as_ref(), client, server, online)) => result.with_context(|| process::timeout_reason(&run.output)).and_then(|result|result),
+            result = tokio::time::timeout(run.duration + run.warmup + Duration::from_secs(900 + run.takes.len() as u64*900), trial.start(&mut children, session.as_ref(), client, server, online)) => result.with_context(|| process::timeout_reason(&run.output)).and_then(|result|result),
         };
         if result.is_err() {
             let _ = storage::write_json(&run.output.join("cancel.json"), &true);
@@ -171,19 +200,17 @@ impl Runner {
                 json!({"schema":1,"status":"complete","world":run.output.join("world"),"completion":completion,"plan":plan}),
             );
         }
-        let player = evidence("client-done")?;
-        let host = evidence("server-done")?;
-        ensure!(player["lost"] == 0 && host["lost"] == 0, "Trace overflow");
-        ensure!(
-            host["maxTravel"].as_f64().unwrap_or_default() > 0.
-                && host["movingTicks"].as_u64().unwrap_or_default() > 0,
-            "Server did not observe the flight"
-        );
-        let window: results::Window = storage::read_json(&run.output.join("window.json"))?;
-        let frames = window.capture(&run.output.join("frames.csv"), true)?;
-        let ticks = window.capture(&run.output.join("ticks.csv"), false)?;
+        let mut scenes = Vec::new();
+        for (index, take) in run.takes.iter().enumerate() {
+            let folder = format!("take-{}", index + 1);
+            let root = run.output.join(&folder);
+            let result = results::summarize(&root, take, run.headless)
+                .with_context(|| format!("{folder} {}", take.scene.id))?;
+            storage::write_json(&root.join("summary.json"), &result)?;
+            scenes.push(result);
+        }
         Ok(
-            json!({"schema":1,"status":"complete","frames":frames,"ticks":ticks,"maxTravel":host["maxTravel"],"movingTicks":host["movingTicks"],"window":window,"display":evidence("display")?,"startup":evidence("warmed")?,"plan":plan}),
+            json!({"schema":2,"status":"complete","scenes":scenes,"headless":run.headless,"hidden":run.hidden,"fixture":!online,"output":run.output}),
         )
     }
 }
