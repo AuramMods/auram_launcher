@@ -85,16 +85,26 @@ impl Fixture {
             storage::atomic_write(&root.join(path), b"preserved").unwrap();
         }
         storage::write_json(&root.join(".auram-manifest.json"), &old).unwrap();
+        let mut changes = vec![(outside.into(), Some(blobs.join(sha)))];
+        if !server {
+            let marker = blobs.join("sync");
+            storage::atomic_write(&marker, desired.tag.sha.as_bytes()).unwrap();
+            changes.push((crate::pack::CLIENT_SYNC.into(), Some(marker)));
+        }
         Self {
             _temp: temp,
             root,
             blobs: blobs.clone(),
             old,
             desired,
-            changes: vec![(outside.into(), Some(blobs.join(sha)))],
+            changes,
         }
     }
     fn assert_state(&self, server: bool, committed: bool) {
+        assert_eq!(
+            self.root.join(crate::pack::CLIENT_SYNC).exists(),
+            !server && committed
+        );
         let manifest: Manifest =
             storage::read_json(&self.root.join(".auram-manifest.json")).unwrap();
         assert_eq!(
@@ -143,6 +153,7 @@ fn every_directory_and_manifest_activation_boundary_recovers_after_termination()
             &probe.desired,
             &probe.desired,
             &probe.changes,
+            &Overrides::new(),
             &probe.blobs,
             server,
             &Job::default(),
@@ -161,6 +172,7 @@ fn every_directory_and_manifest_activation_boundary_recovers_after_termination()
                     &f.desired,
                     &f.desired,
                     &f.changes,
+                    &Overrides::new(),
                     &f.blobs,
                     server,
                     &Job::default(),
@@ -191,6 +203,7 @@ fn failed_staging_or_cancel_preserves_the_original_without_an_active_journal() {
         &f.desired,
         &f.desired,
         &f.changes,
+        &Overrides::new(),
         &f.blobs,
         false,
         &Job::default()
@@ -201,7 +214,17 @@ fn failed_staging_or_cancel_preserves_the_original_without_an_active_journal() {
     let f = Fixture::new(true);
     let job = Job::default();
     job.cancel.cancel();
-    assert!(apply(&f.root, &f.desired, &f.desired, &f.changes, &f.blobs, true, &job).is_err());
+    assert!(apply(
+        &f.root,
+        &f.desired,
+        &f.desired,
+        &f.changes,
+        &Overrides::new(),
+        &f.blobs,
+        true,
+        &job
+    )
+    .is_err());
     f.assert_state(true, false);
 }
 
@@ -213,6 +236,7 @@ fn actual_activation_error_rolls_back_all_previously_replaced_folders() {
         &f.desired,
         &f.desired,
         &f.changes,
+        &Overrides::new(),
         &f.blobs,
         false,
         &Job::default(),
@@ -257,12 +281,13 @@ fn forged_directory_scope_and_traversal_cannot_mutate_other_folders() {
 fn scoped_replacement_handles_owned_path_transitions_and_keeps_unknown_contents() {
     for blocked in [false, true] {
         let f = Fixture::new(false);
-        let changes = vec![
+        let mut changes = f.changes.clone();
+        changes.extend([
             ("minecraft/extension".into(), f.changes[0].1.clone()),
             ("minecraft/other/new.txt".into(), f.changes[0].1.clone()),
             ("minecraft/extension/old.txt".into(), None),
             ("minecraft/other".into(), None),
-        ];
+        ]);
         storage::atomic_write(&f.root.join("minecraft/extension/old.txt"), b"owned").unwrap();
         storage::atomic_write(&f.root.join("minecraft/other"), b"owned file").unwrap();
         if blocked {
@@ -273,6 +298,7 @@ fn scoped_replacement_handles_owned_path_transitions_and_keeps_unknown_contents(
             &f.desired,
             &f.desired,
             &changes,
+            &Overrides::new(),
             &f.blobs,
             false,
             &Job::default(),

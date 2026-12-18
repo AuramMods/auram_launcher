@@ -459,6 +459,133 @@ async fn fresh_signed_install_uses_native_sparse_git_instead_of_delta_archives()
 }
 
 #[tokio::test]
+async fn signed_updates_migrate_legacy_installs_once_without_changing_the_pin() -> Result<()> {
+    for pinned in [true, false] {
+        let fixture = Fixture::new().await;
+        let mut catalog = fixture.git.catalog.clone();
+        let packs = &fixture.git.packs;
+        let root = packs.layout.client();
+        let shader = "minecraft/shaderpacks/Other/shaders/common.glsl";
+        let settings = "minecraft/shaderpacks/Other.txt";
+        let config = "minecraft/config/a.toml";
+        let target = catalog.files[config].clone();
+        let prior = catalog.files["server_config.conf"].clone();
+        for path in [shader, settings] {
+            catalog.files.insert(path.into(), target.clone());
+        }
+        let base = fixture.baseline(&catalog);
+        fixture.linked(&mut catalog, &base);
+        catalog.history[0].changes.get_mut(settings).unwrap().before = Some(prior.clone());
+        let base_url = format!("/releases/raw/{}/{settings}", base.tag.sha);
+        fixture
+            .state
+            .lock()
+            .unwrap()
+            .files
+            .insert(base_url.clone(), fixture.git.object_bytes(&prior.sha));
+        fixture.bundle(&mut catalog, vec![target.sha.clone()]);
+        fixture.publish(&catalog);
+        let mut installed = catalog.manifest();
+        installed.policy = CLIENT_POLICY;
+        installed.files.insert(settings.into(), prior.file());
+        storage::write_json(&root.join(".auram-manifest.json"), &installed)?;
+        storage::atomic_write(&root.join(settings), b"clientMods=[]\nCUSTOM=9\n")?;
+        storage::atomic_write(&root.join(shader), b"old shader")?;
+        let job = Job::default();
+        for expected in ["enabled=true\n", "edited after migration"] {
+            if pinned {
+                packs.prepare_pinned(&catalog.target, &job).await?;
+                assert!(!fixture
+                    .state
+                    .lock()
+                    .unwrap()
+                    .requests
+                    .iter()
+                    .any(|url| url.contains("latest")));
+            } else {
+                packs.update_required(false, &job, None).await?;
+            }
+            assert_eq!(fs::read_to_string(root.join(shader))?, expected);
+            assert_eq!(fs::read(root.join(config))?, b"enabled=true\n");
+            assert_eq!(fs::read(root.join(settings))?, b"CUSTOM=9\nenabled=true\n");
+            assert_eq!(packs.installed()?.unwrap().tag, catalog.target);
+            storage::atomic_write(&root.join(shader), b"edited after migration")?;
+        }
+        assert_eq!(
+            fixture
+                .state
+                .lock()
+                .unwrap()
+                .requests
+                .iter()
+                .filter(|url| **url == base_url)
+                .count(),
+            1
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sparse_replacement_merges_settings_inside_and_outside_replaced_folders() -> Result<()> {
+    let fixture = Fixture::new().await;
+    let mut catalog = fixture.git.catalog.clone();
+    let mut old = fixture.baseline(&catalog);
+    let packs = &fixture.git.packs;
+    let root = packs.layout.client();
+    let preset = "minecraft/shaderpacks/Other.txt";
+    let jei = "minecraft/config/jei/jei-client.ini";
+    let embeddium = "minecraft/config/embeddium-options.json";
+    let entry = |bytes: &[u8]| distribution::Entry {
+        sha: hex::encode(sha1::Sha1::digest(
+            [format!("blob {}\0", bytes.len()).as_bytes(), bytes].concat(),
+        )),
+        size: bytes.len() as u64,
+        mode: regular_mode(),
+        sha256: hex::encode(sha2::Sha256::digest(bytes)),
+    };
+    for (path, before, local, new) in [
+        (
+            preset,
+            "FOG=2\nLIGHT=1\n",
+            "FOG=9\nLIGHT=1\n",
+            "FOG=4\nLIGHT=3\n",
+        ),
+        (
+            jei,
+            "[search]\nShow = false\n",
+            "[search]\nShow = false\nExtra = true\n",
+            "[search]\nShow = true\n",
+        ),
+        (embeddium, "{}", r#"{"local":true}"#, "{}"),
+    ] {
+        let base = entry(before.as_bytes());
+        let target = entry(new.as_bytes());
+        storage::atomic_write(&packs.blob_path(&base.file()), before.as_bytes())?;
+        storage::atomic_write(&packs.blob_path(&target.file()), new.as_bytes())?;
+        old.files.insert(path.to_owned(), base.file());
+        catalog.files.insert(path.to_owned(), target);
+        storage::atomic_write(&root.join(path), local.as_bytes())?;
+    }
+    fixture.publish(&catalog);
+    storage::write_json(&root.join(".auram-manifest.json"), &old)?;
+    let applied = packs.update_required(false, &Job::default(), None).await?;
+    assert!(root.join(".auram-backups").is_dir());
+    assert_eq!(fs::read(root.join(preset))?, b"FOG=9\nLIGHT=3\n");
+    assert_eq!(
+        fs::read(root.join(jei))?,
+        b"[search]\nShow = true\nExtra = true\n"
+    );
+    assert_eq!(fs::read(root.join(embeddium))?, br#"{"local":true}"#);
+    for path in [preset, jei, embeddium] {
+        assert_eq!(applied.files[path], catalog.files[path].file());
+        assert!(Checksum::Sha256(catalog.files[path].sha256.clone())
+            .verify(&packs.blob_path(&applied.files[path]))?);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn eight_missing_payloads_use_bundles_and_nine_replace_only_four_folders_with_backups() {
     for required in [8, 9] {
         let f = Fixture::with_extra(6).await;

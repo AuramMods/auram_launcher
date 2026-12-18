@@ -17,6 +17,7 @@ mod distribution_source;
 mod distribution_tests;
 pub mod git_transport;
 mod replacement;
+mod settings;
 mod source;
 mod system_git;
 mod world_configs;
@@ -58,16 +59,36 @@ pub struct Packs {
     catalog_misses: std::sync::Arc<std::sync::Mutex<BTreeMap<String, std::time::Instant>>>,
 }
 type FileChange = (String, Option<PathBuf>);
+const CLIENT_SYNC: &str = ".auram-client-sync-v1";
+
+fn client_synced(root: &Path, tag: &PackTag) -> Result<bool> {
+    match fs::read(storage::safe_join(root, CLIENT_SYNC)?) {
+        Ok(bytes) => Ok(bytes == tag.sha.as_bytes()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error.into()),
+    }
+}
+
+enum ClientRequest {
+    Latest,
+    Repair,
+    Switch(PackTag),
+    Pinned(PackTag),
+}
+
 struct Reconciliation {
     manifest: Manifest,
     downloads: Vec<Download>,
     changes: Vec<FileChange>,
+    settings: Vec<settings::Pending>,
+    backup: PathBuf,
 }
 #[derive(Default)]
 struct InspectedFile {
     baseline: Option<(String, PackFile)>,
     download: Option<Download>,
     change: Option<FileChange>,
+    setting: Option<settings::Pending>,
 }
 #[derive(Clone, Copy)]
 enum ReconcileScope {
@@ -458,17 +479,30 @@ impl Packs {
         tag: &PackTag,
         job: &Job,
     ) -> Result<crate::startup::PackPreparation> {
-        self.recover_scoped_pack(&self.layout.client()).await?;
+        let root = self.layout.client();
+        self.recover_client().await?;
         if self
             .installed()?
             .is_none_or(|installed| installed.tag != *tag)
         {
             self.switch_release(tag.clone(), job).await?;
+        } else if !client_synced(&root, tag)? {
+            if let Err(error) = self
+                .apply_client(ClientRequest::Pinned(tag.clone()), job, None)
+                .await
+            {
+                job.check()?;
+                if crate::download::unavailable(&error) {
+                    return Ok(crate::startup::PackPreparation::offline(&tag.name, &error));
+                }
+                return Err(error);
+            }
         }
         Ok(crate::startup::PackPreparation::ready(&tag.name))
     }
     pub async fn switch_release(&self, tag: PackTag, job: &Job) -> Result<Manifest> {
-        self.apply_client(false, job, None, Some(tag)).await
+        self.apply_client(ClientRequest::Switch(tag), job, None)
+            .await
     }
     async fn prepare_installed_with_timeout(
         &self,
@@ -514,41 +548,38 @@ impl Packs {
         job: &Job,
         discovery_timeout: Option<std::time::Duration>,
     ) -> Result<Manifest> {
-        self.apply_client(repair, job, discovery_timeout, None)
-            .await
+        let request = if repair {
+            ClientRequest::Repair
+        } else {
+            ClientRequest::Latest
+        };
+        self.apply_client(request, job, discovery_timeout).await
     }
     async fn apply_client(
         &self,
-        repair: bool,
+        request: ClientRequest,
         job: &Job,
         discovery_timeout: Option<std::time::Duration>,
-        explicit: Option<PackTag>,
     ) -> Result<Manifest> {
-        let layout = self.layout.clone();
         job.phase("pack-plan", "Read pack", false);
-        let recover_job = job.clone();
-        local_work::blocking(move || {
-            layout.resume_client_reset()?;
-            recover_job.detail("pack-plan", "Checking installation recovery state");
-            replacement::recover(&layout.client())?;
-            storage::recover(&layout.client(), &layout.state("client-transaction"))
-        })
-        .await?;
+        job.detail("pack-plan", "Checking installation recovery state");
+        self.recover_client().await?;
         let old = self.installed()?;
-        let switching = explicit.is_some();
-        let tag = if let Some(tag) = explicit {
-            tag
-        } else if repair {
-            old.as_ref()
+        let switching = matches!(request, ClientRequest::Switch(_));
+        let repair = matches!(request, ClientRequest::Repair);
+        let tag = match request {
+            ClientRequest::Switch(tag) | ClientRequest::Pinned(tag) => tag,
+            ClientRequest::Repair => old
+                .as_ref()
                 .context("Install the pack before repairing it")?
                 .tag
-                .clone()
-        } else if let Some(timeout) = discovery_timeout {
-            tokio::time::timeout(timeout, self.source().discover(job))
-                .await
-                .context("Pack update service did not respond in time")??
-        } else {
-            self.source().discover(job).await?
+                .clone(),
+            ClientRequest::Latest => match discovery_timeout {
+                Some(timeout) => tokio::time::timeout(timeout, self.source().discover(job))
+                    .await
+                    .context("Pack update service did not respond in time")??,
+                None => self.source().discover(job).await?,
+            },
         };
         let (desired, changed) = self
             .source()
@@ -568,6 +599,15 @@ impl Packs {
             changed.as_ref(),
             ("pack-files", "pack-apply"),
         )
+        .await
+    }
+    async fn recover_client(&self) -> Result<()> {
+        let layout = self.layout.clone();
+        local_work::blocking(move || {
+            layout.resume_client_reset()?;
+            replacement::recover(&layout.client())?;
+            storage::recover(&layout.client(), &layout.state("client-transaction"))
+        })
         .await
     }
     pub async fn force_reinstall(&self, job: &Job) -> Result<Manifest> {
@@ -688,6 +728,8 @@ impl Packs {
             manifest: mut next,
             downloads,
             changes,
+            settings,
+            backup,
         } = local_work::blocking(move || {
             packs.inspect_plan(
                 &inspect_root,
@@ -725,15 +767,37 @@ impl Packs {
             });
         if replace {
             distribution_source::prepare_replacement(self, desired, root, old, server, job).await?;
-            next.files
-                .retain(|path, _| !replacement::inside(path, server));
+            let replace_entry = |path: &str| {
+                replacement::inside(path, server)
+                    && (server || settings::Format::for_path(path).is_none())
+            };
+            next.files.retain(|path, _| !replace_entry(path));
             next.files.extend(
                 desired
                     .files
                     .iter()
-                    .filter(|(path, _)| replacement::inside(path, server))
+                    .filter(|(path, _)| replace_entry(path))
                     .map(|(p, f)| (p.clone(), f.clone())),
             );
+        } else {
+            self.net
+                .many_named(
+                    downloads,
+                    job,
+                    if server { "Server files" } else { "Pack files" },
+                )
+                .await?;
+        }
+        let mut overrides = if let Some(old) = old {
+            self.merge_settings(root, old, &mut next, settings, &backup, job)
+                .await?
+        } else {
+            settings::Overrides::new()
+        };
+        if replace {
+            if !server {
+                settings::preserve_config(root, &changes, &mut overrides)?;
+            }
             job.phase(phases.1, "Replace pack folders", false);
             let root = root.to_owned();
             let desired = desired.clone();
@@ -742,19 +806,12 @@ impl Packs {
             let job = job.clone();
             local_work::blocking(move || {
                 replacement::apply(
-                    &root, &desired, &committed, &changes, &blob_root, server, &job,
+                    &root, &desired, &committed, &changes, &overrides, &blob_root, server, &job,
                 )
             })
             .await?;
             return Ok(next);
         }
-        self.net
-            .many_named(
-                downloads,
-                job,
-                if server { "Server files" } else { "Pack files" },
-            )
-            .await?;
         job.phase(phases.1, "Apply files", false);
         job.progress("pack", "Staging verified files", 0, changes.len() as u64);
         // Apply executable bits to private staging copies, keeping cached blobs immutable.
@@ -767,7 +824,7 @@ impl Packs {
             }
             let progress =
                 local_work::Progress::new(&staged_job, "Staging verified files", changes.len());
-            local_work::map(&changes, |(path, source)| {
+            let mut staged_changes = local_work::map(&changes, |(path, source)| {
                 staged_job.check()?;
                 let source = if let Some(blob) = source {
                     if let Some(file) = staged_desired.files.get(path) {
@@ -783,7 +840,15 @@ impl Packs {
                 };
                 progress.complete();
                 Ok((path.clone(), source))
-            })
+            })?;
+            for (path, bytes) in overrides {
+                staged_job.check()?;
+                let staged = storage::safe_join(&staging, &path)?;
+                storage::atomic_write(&staged, &bytes)?;
+                source::set_mode(&staged, &staged_desired.files[&path].mode)?;
+                staged_changes.push((path, Some(staged)));
+            }
+            Ok(staged_changes)
         })
         .await?;
         job.check()?;
@@ -815,23 +880,31 @@ impl Packs {
         touched: Option<&BTreeSet<String>>,
     ) -> Result<Reconciliation> {
         let server = matches!(scope, ReconcileScope::Server | ReconcileScope::Runtime);
+        source::validate_inventory(desired)?;
+        storage::recover(root, transaction)?;
+        let sync = !server
+            && (old.is_none_or(|installed| installed.tag != desired.tag)
+                || !client_synced(root, &desired.tag)?);
         let restore = |path: &str| match scope {
-            ReconcileScope::Client => path.starts_with("minecraft/shaderpacks/AuramBliss/shaders/"),
+            ReconcileScope::Client => bundled_shader(path),
             ReconcileScope::ClientVersion => versioned_client_path(path),
             ReconcileScope::Server | ReconcileScope::Runtime => false,
         };
         let should_inspect = |path: &str| {
             touched.is_none_or(|paths| paths.contains(path))
-                || (restore(path)
-                    && old.and_then(|installed| installed.files.get(path))
-                        != desired.files.get(path))
+                || (!server
+                    && (restore(path)
+                        || client_config(path)
+                        || settings::Format::for_path(path).is_some())
+                    && (sync
+                        || old.and_then(|installed| installed.files.get(path))
+                            != desired.files.get(path)))
         };
-        source::validate_inventory(desired)?;
-        storage::recover(root, transaction)?;
         let mut next = desired.clone();
         next.files.clear();
         let mut downloads = Vec::new();
         let mut changes = Vec::new();
+        let mut settings = Vec::new();
         let backup = self.layout.root.join("backups").join(format!(
             "{}-{}",
             chrono::Utc::now().format("%Y%m%d-%H%M%S"),
@@ -864,6 +937,11 @@ impl Packs {
                     job.check()?;
                     let mut part = InspectedFile::default();
                     let target = storage::safe_join(root, relative)?;
+                    let setting = if !server && !restore(relative) {
+                        settings::Format::for_path(relative)
+                    } else {
+                        None
+                    };
                     let previous = old.and_then(|m| m.files.get(relative)).or_else(|| {
                         // On a case-insensitive filesystem a case-only rename is still owned.
                         old?.files.iter().find_map(|(path, file)| {
@@ -901,6 +979,13 @@ impl Packs {
                         let case_rename = previous.is_some()
                             && old.is_some_and(|m| !m.files.contains_key(relative));
                         if valid && source::mode_matches(&target, &file.mode)? && !case_rename {
+                            if setting.is_some()
+                                && !Downloader::valid_local(
+                                    &self.download(desired, relative, file)?,
+                                )?
+                            {
+                                storage::atomic_copy(&target, &self.blob_path(file))?;
+                            }
                             part.baseline = Some((relative.clone(), file.clone()));
                             return Ok(part);
                         }
@@ -918,7 +1003,23 @@ impl Packs {
                                 .iter()
                                 .any(|prefix| relative.starts_with(prefix))
                             && !previous_valid;
-                        if modified_server_config
+                        if let (Some(format), Some(previous)) = (setting, previous) {
+                            if !previous_valid {
+                                part.baseline = Some((relative.clone(), file.clone()));
+                                if previous.sha != file.sha {
+                                    part.setting = Some(settings::Pending {
+                                        path: relative.clone(),
+                                        previous: previous.clone(),
+                                        format,
+                                    });
+                                    part.download = Some(self.download(desired, relative, file)?);
+                                }
+                                return Ok(part);
+                            }
+                        } else if modified_server_config
+                            || (matches!(scope, ReconcileScope::Client)
+                                && previous.is_none()
+                                && shader_archive(relative))
                             || (!restore(relative)
                                 && (mutable(relative, server)
                                     || (previous.is_none() && old.is_some())))
@@ -954,6 +1055,7 @@ impl Packs {
             }
             downloads.extend(part.download);
             changes.extend(part.change);
+            settings.extend(part.setting);
         }
         let removed = local_work::map(&obsolete, |&(relative, file)| {
             job.check()?;
@@ -989,10 +1091,17 @@ impl Packs {
         if !server && old.is_some_and(|old| old.tag != desired.tag) {
             self.plan_world_configs(root, desired, job, &mut downloads, &mut changes)?;
         }
+        if sync {
+            let marker = self.layout.state("pending-client-sync");
+            storage::atomic_write(&marker, desired.tag.sha.as_bytes())?;
+            changes.push((CLIENT_SYNC.into(), Some(marker)));
+        }
         Ok(Reconciliation {
             manifest: next,
             downloads,
             changes,
+            settings,
+            backup,
         })
     }
 }
@@ -1006,6 +1115,16 @@ pub(crate) fn version(raw: &str) -> Option<semver::Version> {
         components += 1;
     }
     semver::Version::parse(&value).ok()
+}
+fn bundled_shader(path: &str) -> bool {
+    (path.starts_with("minecraft/shaderpacks/") && path.contains("/shaders/"))
+        || shader_archive(path)
+}
+fn shader_archive(path: &str) -> bool {
+    path.starts_with("minecraft/shaderpacks/") && path.to_ascii_lowercase().ends_with(".zip")
+}
+fn client_config(path: &str) -> bool {
+    path.starts_with("minecraft/config/") || path.starts_with("minecraft/defaultconfigs/")
 }
 fn versioned_client_path(path: &str) -> bool {
     let path = path.strip_prefix("minecraft/").unwrap_or(path);
@@ -1072,6 +1191,7 @@ pub fn mutable(path: &str, server: bool) -> bool {
         "journeymap/data/",
         "config/jei/jei-client.ini",
         "config/embeddium-options.json",
+        "config/oculus.properties",
     ]
     .iter()
     .any(|prefix| path == *prefix || path.starts_with(prefix))

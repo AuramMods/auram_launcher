@@ -240,6 +240,181 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn updates_verify_tracked_sources_and_configs_without_rechecking_every_launch() {
+    let fixture = Fixture::new().await;
+    let shader = "minecraft/shaderpacks/legacy/Other/shaders/lib/light.glsl";
+    let archive = "minecraft/shaderpacks/Bundled.zip";
+    let config = "minecraft/config/pack-rules.toml";
+    let template = "minecraft/defaultconfigs/pack.toml";
+    let jar = "minecraft/mods/unchanged.jar";
+    let files = files(&[
+        (shader, "source"),
+        (archive, "archive"),
+        (config, "config"),
+        (template, "template"),
+        (jar, "jar"),
+    ]);
+    let base = fixture.snapshot("20", files.clone(), None, Some(vec![]));
+    fixture.install(&base).await;
+    let client = fixture.packs.layout.client();
+    let job = Job::default();
+    for path in [shader, config, jar] {
+        storage::atomic_write(&client.join(path), b"stale").unwrap();
+    }
+    for path in [archive, template] {
+        fs::remove_file(client.join(path)).unwrap();
+    }
+    let target = fixture.snapshot("21", files, Some(&base), Some(vec![]));
+    fixture.latest(&target);
+    fixture.packs.update(false, &job).await.unwrap();
+    for (path, expected) in [
+        (shader, "source"),
+        (archive, "archive"),
+        (config, "config"),
+        (template, "template"),
+        (jar, "stale"),
+    ] {
+        assert_eq!(
+            fs::read_to_string(client.join(path)).unwrap(),
+            expected,
+            "{path}"
+        );
+    }
+    storage::atomic_write(&client.join(shader), b"local").unwrap();
+    fixture.packs.update(false, &job).await.unwrap();
+    assert_eq!(fs::read(client.join(shader)).unwrap(), b"local");
+    fixture.packs.update(true, &job).await.unwrap();
+    assert_eq!(fs::read(client.join(shader)).unwrap(), b"source");
+    assert_eq!(fs::read(client.join(jar)).unwrap(), b"jar");
+}
+
+#[tokio::test]
+async fn shader_updates_keep_local_selection_and_unowned_archives() {
+    let fixture = Fixture::new().await;
+    let oculus = "minecraft/config/oculus.properties";
+    let archive = "minecraft/shaderpacks/Custom.zip";
+    let base = fixture.snapshot(
+        "24",
+        files(&[(oculus, "shaderPack=Old\nenableShaders=true\nquality=1\n")]),
+        None,
+        Some(vec![]),
+    );
+    fixture.install(&base).await;
+    let root = fixture.packs.layout.client();
+    storage::atomic_write(&root.join(archive), b"custom pack").unwrap();
+    storage::atomic_write(
+        &root.join(oculus),
+        b"shaderPack=Custom.zip\nenableShaders=false\nquality=1\n",
+    )
+    .unwrap();
+    let target = fixture.snapshot(
+        "25",
+        files(&[
+            (oculus, "shaderPack=New\nenableShaders=true\nquality=2\n"),
+            (archive, "bundled pack"),
+        ]),
+        Some(&base),
+        Some(vec![format!("*{oculus}"), format!("+{archive}")]),
+    );
+    fixture.latest(&target);
+    for repair in [false, true] {
+        let installed = fixture.packs.update(repair, &Job::default()).await.unwrap();
+        assert_eq!(
+            fs::read(root.join(oculus)).unwrap(),
+            b"shaderPack=Custom.zip\nenableShaders=false\nquality=2\n"
+        );
+        assert_eq!(fs::read(root.join(archive)).unwrap(), b"custom pack");
+        assert!(!installed.files.contains_key(archive));
+    }
+}
+
+#[tokio::test]
+async fn settings_merge_shipped_changes_and_carry_player_edits_across_releases() {
+    let fixture = Fixture::new().await;
+    let options = "minecraft/options.txt";
+    let preset = "minecraft/shaderpacks/legacy/Other.txt";
+    let source = "minecraft/shaderpacks/legacy/Other/shaders/light.glsl";
+    let jei = "minecraft/config/jei/jei-client.ini";
+    let embeddium = "minecraft/config/embeddium-options.json";
+    let base = fixture.snapshot(
+        "31",
+        files(&[
+            (options, "key:old\nchat:true\nremoved:0\n"),
+            (preset, "BLOOM=1\nFOG=2\n"),
+            (source, "old"),
+            (jei, "[search]\nShow = false\n"),
+            (embeddium, r#"{"quality":{"fog":true,"limit":4}}"#),
+        ]),
+        None,
+        Some(vec![]),
+    );
+    fixture.install(&base).await;
+    let client = fixture.packs.layout.client();
+    for (path, local) in [
+        (
+            options,
+            "key:custom:binding\nchat:true\nremoved:0\nplayer:extra\n",
+        ),
+        (preset, "BLOOM=9\nFOG=2\n"),
+        (embeddium, r#"{"quality":{"fog":false,"limit":4}}"#),
+    ] {
+        storage::atomic_write(&client.join(path), local.as_bytes()).unwrap();
+    }
+    let target = fixture.snapshot(
+        "32",
+        files(&[
+            (options, "key:new\nchat:false\nadded:1\n"),
+            (preset, "BLOOM=3\nFOG=4\n"),
+            (source, "new"),
+            (jei, "[search]\nShow = true\n"),
+            (embeddium, r#"{"quality":{"fog":true,"limit":8}}"#),
+        ]),
+        Some(&base),
+        Some(
+            [options, preset, source, jei, embeddium]
+                .map(|path| format!("*{path}"))
+                .to_vec(),
+        ),
+    );
+    fixture.latest(&target);
+    let job = Job::default();
+    for repair in [false, false, true] {
+        let installed = fixture.packs.update(repair, &job).await.unwrap();
+        assert_eq!(installed.files[preset].sha, blob(b"BLOOM=3\nFOG=4\n"));
+        assert_eq!(
+            fs::read(fixture.packs.blob_path(&installed.files[preset])).unwrap(),
+            b"BLOOM=3\nFOG=4\n"
+        );
+        assert_eq!(fs::read(client.join(preset)).unwrap(), b"BLOOM=9\nFOG=4\n");
+        assert_eq!(
+            fs::read(client.join(jei)).unwrap(),
+            b"[search]\nShow = true\n"
+        );
+        let actual: serde_json::Value = storage::read_json(&client.join(embeddium)).unwrap();
+        assert_eq!(actual, json!({"quality":{"fog":false,"limit":8}}));
+        let text = fs::read_to_string(client.join(options)).unwrap();
+        assert_eq!(
+            text.lines().collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "key:custom:binding",
+                "chat:false",
+                "player:extra",
+                "added:1"
+            ])
+        );
+    }
+    let next = fixture.snapshot(
+        "33",
+        files(&[(preset, "BLOOM=5\nFOG=6\n"), (source, "new")]),
+        Some(&target),
+        Some(vec![format!("*{preset}")]),
+    );
+    fixture.latest(&next);
+    fixture.packs.update(false, &job).await.unwrap();
+    assert_eq!(fs::read(client.join(preset)).unwrap(), b"BLOOM=9\nFOG=6\n");
+}
+
+#[tokio::test]
 async fn aurambliss_updates_shader_sources_together_and_preserves_user_files() {
     let fixture = Fixture::new().await;
     let params = "minecraft/shaderpacks/AuramBliss/shaders/lib/Shadow_Params.glsl";
@@ -969,7 +1144,6 @@ async fn skipped_releases_compose_final_blobs_and_reuse_renames_without_a_cache(
         b"asset",
     )
     .unwrap();
-    // Unrelated corruption is deliberately left to repair on the small-delta path.
     fs::remove_file(f.packs.layout.game().join("config/untouched.toml")).unwrap();
     f.latest(&target);
     f.clear_requests();
@@ -981,7 +1155,10 @@ async fn skipped_releases_compose_final_blobs_and_reuse_renames_without_a_cache(
     );
     assert!(!f.packs.layout.game().join("mods/A.jar").exists());
     assert!(!f.packs.layout.game().join("mods/B.jar").exists());
-    assert!(!f.packs.layout.game().join("config/untouched.toml").exists());
+    assert_eq!(
+        fs::read(f.packs.layout.game().join("config/untouched.toml")).unwrap(),
+        b"settings"
+    );
     assert!(f.packs.layout.game().join("mods/custom.jar").exists());
     assert!(f.packs.layout.game().join("saves/world/level.dat").exists());
     assert_eq!(
@@ -989,7 +1166,10 @@ async fn skipped_releases_compose_final_blobs_and_reuse_renames_without_a_cache(
         b"asset"
     );
     let requests = f.payloads();
-    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests.len(), 3, "{requests:?}");
+    assert!(requests
+        .iter()
+        .any(|path| path.ends_with("config/untouched.toml")));
     assert!(requests
         .iter()
         .all(|p| p.starts_with(&format!("/raw/{}/", target.sha))));

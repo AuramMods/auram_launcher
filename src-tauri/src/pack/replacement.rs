@@ -1,6 +1,6 @@
 //! Destination-volume staging and retained originals for explicit four-folder
 //! snapshot replacement. The journal's removal is the multi-path commit point.
-use super::{distribution::policy, source, Manifest};
+use super::{distribution::policy, settings::Overrides, source, Manifest};
 use crate::{jobs::Job, storage};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -94,12 +94,11 @@ pub(super) fn recover(root: &Path) -> Result<bool> {
             .split('/')
             .next()
             .is_some_and(|part| part.starts_with(".auram-") || part == ".git");
+        let manifest = saved.relative == ".auram-manifest.json" && index + 1 == journal.paths.len();
+        let sync_marker = !journal.server && saved.relative == super::CLIENT_SYNC;
         if !names.insert(saved.relative.clone())
             || saved.directory && !allowed.contains(&saved.relative)
-            || reserved
-                && (saved.relative != ".auram-manifest.json"
-                    || index + 1 != journal.paths.len()
-                    || !saved.install)
+            || reserved && (!saved.install || !(manifest || sync_marker))
         {
             bail!("Invalid scoped replacement path");
         }
@@ -146,6 +145,7 @@ pub(super) fn apply(
     desired: &Manifest,
     next: &Manifest,
     changes: &[(String, Option<PathBuf>)],
+    overrides: &Overrides,
     blob_root: &Path,
     server: bool,
     job: &Job,
@@ -155,6 +155,7 @@ pub(super) fn apply(
         desired,
         next,
         changes,
+        overrides,
         blob_root,
         server,
         job,
@@ -167,6 +168,7 @@ fn apply_checked(
     desired: &Manifest,
     next: &Manifest,
     changes: &[(String, Option<PathBuf>)],
+    overrides: &Overrides,
     blob_root: &Path,
     server: bool,
     job: &Job,
@@ -254,6 +256,23 @@ fn apply_checked(
             directory: false,
             install: source.is_some(),
         });
+    }
+    for (relative, bytes) in overrides {
+        job.check()?;
+        let staged = storage::safe_join(&workspace.join("stage"), relative)?;
+        storage::atomic_write(&staged, bytes)?;
+        if let Some(file) = desired.files.get(relative) {
+            source::set_mode(&staged, &file.mode)?;
+        }
+        if !inside(relative, server) {
+            let target = storage::safe_join(root, relative)?;
+            journal.paths.push(Saved {
+                relative: relative.clone(),
+                existed: file_or_missing(&target)?,
+                directory: false,
+                install: true,
+            });
+        }
     }
     storage::write_json(&workspace.join("stage/.auram-manifest.json"), next)?;
     journal.paths.push(Saved {
