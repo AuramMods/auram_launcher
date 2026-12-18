@@ -1,7 +1,10 @@
 use super::Run;
 use crate::{jobs::Job, server::ServerConfig, storage};
 use anyhow::{ensure, Context, Result};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use walkdir::WalkDir;
 
 pub(super) fn snapshot_lease(snapshot: &Path) -> Result<fs::File> {
@@ -32,6 +35,24 @@ pub(super) fn copy_tree(source: &Path, target: &Path, job: &Job) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn module(assets: &Path) -> Result<PathBuf> {
+    let mut release = None;
+    for entry in fs::read_dir(assets).context("Open benchmark runtime")? {
+        let entry = entry?;
+        let filename = entry.file_name();
+        let name = filename.to_string_lossy();
+        if name.starts_with("AuramBench-") && name.ends_with(".jar") {
+            ensure!(
+                entry.file_type()?.is_file(),
+                "Invalid benchmark jar: {name}"
+            );
+            ensure!(release.is_none(), "Multiple AuramBench release jars");
+            release = Some(entry.path());
+        }
+    }
+    release.context("Missing AuramBench release jar")
 }
 
 pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
@@ -103,16 +124,13 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
             copy_tree(&source.join(name), &game.join(name), job)?;
         }
     }
+    let bridge = module(&run.assets())?;
     for side in [&host, &game]
         .into_iter()
         .take(if run.headless { 1 } else { 2 })
     {
         fs::create_dir_all(side.join("mods"))?;
-        fs::copy(
-            run.assets.join("AuramBench-1.0.0.jar"),
-            side.join("mods/AuramBench.jar"),
-        )
-        .context("Install AuramBench module")?;
+        fs::copy(&bridge, side.join("mods/AuramBench.jar")).context("Install AuramBench module")?;
     }
     let excludes = [
         "holdmyitems-",
@@ -194,6 +212,20 @@ pub(super) fn stage(run: &Run, root: &Path, job: &Job) -> Result<()> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn selects_one_versioned_release_without_loading_the_agent_as_a_mod() -> Result<()> {
+        let runtime = tempfile::tempdir()?;
+        let root = runtime.path();
+        fs::write(root.join("hidden.jar"), [])?;
+        assert!(module(root).is_err());
+        let jar = root.join("AuramBench-1.2.3.jar");
+        fs::write(&jar, [])?;
+        assert_eq!(module(root)?, jar);
+        fs::write(root.join("AuramBench-1.2.4.jar"), [])?;
+        assert!(module(root).is_err());
+        Ok(())
+    }
 
     #[test]
     fn snapshot_excludes_writers_and_copies_are_independent() -> Result<()> {

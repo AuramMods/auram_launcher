@@ -80,7 +80,6 @@ pub struct Diagnostics {
 pub struct Run {
     pub diagnostics: Diagnostics,
     pub pack: PathBuf,
-    pub assets: PathBuf,
     pub output: PathBuf,
     pub duration: Duration,
     pub warmup: Duration,
@@ -98,6 +97,10 @@ pub struct Run {
 }
 
 impl Run {
+    fn assets(&self) -> PathBuf {
+        self.pack.join("tools/aurambench/runtime")
+    }
+
     pub fn seed(&self) -> i64 {
         self.takes.first().map_or(104729, |take| take.scene.seed)
     }

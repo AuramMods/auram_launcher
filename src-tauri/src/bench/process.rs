@@ -420,7 +420,7 @@ impl Trial<'_> {
             "-Xms1G".into(),
             format!("-Xmx{memory}M"),
         ]);
-        let assets = &self.run.assets;
+        let assets = self.run.assets();
         #[cfg(target_os = "macos")]
         let mut glfw = std::path::PathBuf::new();
         if self.run.hidden {

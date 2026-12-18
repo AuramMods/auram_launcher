@@ -53,12 +53,10 @@ pub(super) fn record(run: &Run, root: &Path, versions: &Versions, job: &Job) -> 
     }
     let mut probes = BTreeMap::new();
     if run.hidden && !run.headless {
-        probes.insert("window", file_sha256(&run.assets.join("hidden.jar"))?);
+        let assets = run.assets();
+        probes.insert("window", file_sha256(&assets.join("hidden.jar"))?);
         #[cfg(target_os = "macos")]
-        probes.insert(
-            "background",
-            file_sha256(&run.assets.join("background.dylib"))?,
-        );
+        probes.insert("background", file_sha256(&assets.join("background.dylib"))?);
     }
     let flow =
         storage::read_optional::<serde_json::Value>(&root.join("client/config/auramflow.json"))?;

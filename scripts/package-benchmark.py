@@ -9,9 +9,12 @@ import zipfile
 
 def package(pack, output):
     recipes = pack / 'performance/aurambench'
-    libs = pack / 'tools/aurambench/build/libs'
-    files = {f'tools/aurambench/build/libs/{name}': (libs / name).read_bytes()
-             for name in ('AuramBench-1.0.0.jar', 'hidden.jar', 'background.dylib')}
+    runtime = pack / 'tools/aurambench/runtime'
+    modules = list(runtime.glob('AuramBench-*.jar'))
+    if len(modules) != 1:
+        raise ValueError(f'Expected one AuramBench release jar in {runtime}, found {len(modules)}')
+    files = {asset.relative_to(pack).as_posix(): asset.read_bytes()
+             for asset in (modules[0], runtime / 'hidden.jar', runtime / 'background.dylib')}
     for folder in ('scenes', 'suites'):
         for recipe in sorted((recipes / folder).glob('*.json')):
             files[recipe.relative_to(pack).as_posix()] = recipe.read_bytes()

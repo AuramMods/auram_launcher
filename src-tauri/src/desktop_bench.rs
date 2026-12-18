@@ -152,7 +152,6 @@ async fn consumer(core: &Core, job: &crate::jobs::Job, agree: bool) -> Result<Va
     );
     let run = Run {
         pack: source.path().into(),
-        assets: source.path().join("tools/aurambench/build/libs"),
         output: root.join(&id),
         duration,
         warmup: Duration::from_secs(60),

@@ -410,7 +410,6 @@ async fn execute(command: Action, account: Account, job: &Job) -> Result<Value> 
             screenshots: variants.screenshots,
             jfr: variants.jfr,
         },
-        assets: pack.join("tools/aurambench/build/libs"),
         pack,
         output,
         hidden,

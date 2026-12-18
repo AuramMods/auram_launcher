@@ -59,10 +59,9 @@ During `author`, build in the disposable world, enter `/bench pose 0` and `/benc
 
 ## Build the embedded bridge
 
-The desktop and CLI both embed `assets/aurambench.zip`. No player needs a JDK, Python or development tree. On Apple Silicon, set `PACK` to a clean Auram source checkout. Use JDK 17 and the Command Line Tools:
+The desktop and CLI both embed `assets/aurambench.zip`. No player needs a JDK, Python or development tree. Set `PACK` to a clean Auram source checkout. Its `tools/aurambench/runtime` directory holds the verified [AuramBench release](https://github.com/AuramMods/AuramBench/releases): one versioned Forge mod and the two hidden-window helpers. Do not put these in the normal game or server distribution.
 
 ```sh
-(cd "$PACK/tools/aurambench" && ./gradlew build)
 python3 scripts/package-benchmark.py "$PACK"
 cargo test --manifest-path src-tauri/Cargo.toml --features bench-cli --lib bench::
 ```
