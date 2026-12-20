@@ -60,6 +60,8 @@ Launching Minecraft opens **Live log**, which shows the client's `logs/latest.lo
 
 Minecraft stays running when its launcher window closes. The launcher remains in the background while collecting redacted logs; reopening the application shows the existing window. Java failures and early game exits are reported with a log location.
 
+**Settings → Game performance mode** is on by default and applies the next time you press **Play**. On Mac, Auram asks to stay active and identifies itself as a game. macOS decides whether to enable Game Mode in full screen. On Windows, the game requests Above Normal priority and HighQoS. The game can still run if Windows declines. The launcher, servers, installers, benchmarks and routine headless tests keep their normal scheduling.
+
 When the installed pack version changes, the launcher copies the release's `minecraft/defaultconfigs/` files into `serverconfig/` in every existing single-player save. It overwrites matching config files and leaves other files in the save alone. First installs and same-version repairs do not reapply the templates.
 
 Game memory is automatic by default. Auram picks a **12 GB** heap with low-memory JVM flags on systems above **23 GB** and up to **35 GB** of RAM. Systems above **35 GB** use **20 GB** with high-memory flags. Systems with up to **23 GB** use **9 GB** with low-memory flags, as does the fallback when RAM detection fails. Clear **Manage memory automatically** in Settings to save a custom heap from **4 to 32 GB**. Manual heaps of **12 GB** or more use high-memory flags. Changes take effect on the next game launch.

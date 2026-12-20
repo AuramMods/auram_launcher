@@ -90,7 +90,7 @@ public class EchoArgs { public static void main(String[] args) throws Exception 
         } else {
             auram_core::java_bridge::helper(&java)?
         };
-        let result = tokio::process::Command::new(helper)
+        let result = tokio::process::Command::new(&helper)
             .arg("--auram-java-cli")
             .arg(format!("@{}", file.display()))
             .output()
@@ -101,8 +101,40 @@ public class EchoArgs { public static void main(String[] args) throws Exception 
                 String::from_utf8_lossy(&result.stderr)
             );
         }
+        if std::env::args_os().nth(1).is_some() {
+            verify_packaged_game_profiles(&java, &helper).await?;
+        }
     }
     println!("QA_EVT {{\"event\":\"java_argument_file\",\"status\":\"pass\",\"details\":\"Managed Java 17 executed Unicode paths, spaces, quotes, backslashes and a 40,000-character JVM argument\"}}");
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn verify_packaged_game_profiles(
+    java: &std::path::Path,
+    helper: &std::path::Path,
+) -> Result<()> {
+    use auram_core::{game::GameProfile, java_bridge};
+    for profile in [GameProfile::Standard, GameProfile::Performance] {
+        let (command, input) =
+            java_bridge::game_command(java, &["-version".into()], java.parent().unwrap(), profile)?;
+        let mut child = tokio::process::Command::new(helper)
+            .args(command.as_std().get_args())
+            .stdin(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()?;
+        java_bridge::feed(&mut child, input).await?;
+        let result = child.wait_with_output().await?;
+        let log = String::from_utf8_lossy(&result.stderr);
+        anyhow::ensure!(result.status.success(), "{profile:?} Java failed: {log}");
+        for request in ["Above Normal priority", "HighQoS"] {
+            anyhow::ensure!(
+                log.contains(request) == (profile == GameProfile::Performance),
+                "Unexpected {request} behavior for {profile:?}: {log}"
+            );
+        }
+        println!("Packaged {profile:?} game host: {log}");
+    }
     Ok(())
 }
 

@@ -464,6 +464,7 @@ impl Trial<'_> {
                 &self.ready.java,
                 &game_args,
                 self.root,
+                crate::game::GameProfile::Standard,
                 #[cfg(target_os = "macos")]
                 &glfw,
             )

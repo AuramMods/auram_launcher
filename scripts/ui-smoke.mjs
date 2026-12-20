@@ -32,7 +32,7 @@ try {
     }));
     const status = {
       build: '42', pack, account: { name: 'FixturePlayer', uuid: 'fixture', xuid: 'fixture' }, accountError: null,
-      settings: { microsoftClientId: 'fixture', browserLogin: false, memory: { automatic: true, manualHeapGib: null }, packVersion: null },
+      settings: { microsoftClientId: 'fixture', browserLogin: false, gamePerformance: true, memory: { automatic: true, manualHeapGib: null }, packVersion: null },
       memory: { systemMemoryMib: 32768, maximumMib: 9216, initialMib: 2048, profile: 'Low memory' },
       packUpdate: { state: 'ready', version: pack.name, message: null, detail: null },
       busy: false, progress: null, game: { running: false, pid: null, lastExit: null },
@@ -710,6 +710,17 @@ async function verifySettings(browser, url, mockScript, status) {
   await memory.check();
   await button('Save memory settings').click();
 
+  const performanceMode = page.getByRole('switch', { name: 'Game performance mode' });
+  assert(await performanceMode.isChecked());
+  await performanceMode.click();
+  await page.locator('#game-performance[aria-checked="false"]').waitFor();
+  await capture('performance-mode');
+  await switchTo('Play');
+  await switchTo('Settings');
+  assert(!(await performanceMode.isChecked()));
+  await performanceMode.click();
+  await page.locator('#game-performance[aria-checked="true"]').waitFor();
+
   await button('Choose directory').click();
   await dialog.getByText(status.dataPath, { exact: true }).waitFor();
   const chosen = '/fixtures/another-drive/AuramLauncher';
@@ -822,6 +833,7 @@ async function verifySettings(browser, url, mockScript, status) {
     { kind: 'cancel' }, { kind: 'retry' }, { kind: 'retry' },
   ]);
   assert.deepEqual(calls.filter(({ cmd }) => cmd === 'save_memory_preferences').map(({ args }) => args.preferences.automatic), [false, true]);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'save_game_performance').map(({ args }) => args.enabled), [false, true]);
   assert.equal(calls.filter(({ cmd, args }) => cmd === 'update_launcher' && args.manual).length, 2);
   assert.equal(calls.filter(({ cmd, args }) => cmd === 'run_operation' && args.operation === 'repair').length, 1);
   assert.equal(calls.filter(({ cmd }) => cmd === 'cancel_operation').length, 1);
@@ -1382,6 +1394,7 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
         return null;
       }
       case 'save_memory_preferences': status.settings.memory = args.preferences; return null;
+      case 'save_game_performance': status.settings.gamePerformance = args.enabled; return null;
       case 'save_settings': Object.assign(status.settings, args.settings); return null;
       case 'open_folder': return null;
       case 'cancel_server_inspection': return null;

@@ -5,7 +5,7 @@ async fn main() -> anyhow::Result<()> {
     use auram_core::{
         auth::{Credentials, Profile},
         download::Downloader,
-        game::Game,
+        game::{Game, GameProfile},
         jobs::Job,
         runtime::{Platform, Ready, Runtime, Versions},
         storage::{self, Layout, Settings},
@@ -92,6 +92,7 @@ async fn main() -> anyhow::Result<()> {
         &ready,
         &credentials,
         &Settings::default(),
+        GameProfile::Standard,
         &Job::default(),
     )
     .await?;

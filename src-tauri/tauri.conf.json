@@ -37,7 +37,8 @@
     "macOS": {
       "minimumSystemVersion": "12.0",
       "files": {
-        "Helpers/Auram.app": "../.build/mac-game-helper/Auram.app"
+        "Helpers/Auram.app": "../.build/mac-game-helper/Auram.app",
+        "Helpers/AuramPlay.app": "../.build/mac-game-helper/AuramPlay.app"
       },
       "signingIdentity": "-"
     },

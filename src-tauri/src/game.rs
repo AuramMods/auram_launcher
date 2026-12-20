@@ -17,6 +17,22 @@ mod log;
 use log::GameLog;
 pub use log::LogChunk;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameProfile {
+    Standard,
+    Performance,
+}
+
+impl GameProfile {
+    pub fn for_play(settings: &Settings) -> Self {
+        if settings.game_performance {
+            Self::Performance
+        } else {
+            Self::Standard
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameStatus {
@@ -68,6 +84,7 @@ impl Game {
         ready: &Ready,
         session: &Credentials,
         settings: &Settings,
+        profile: GameProfile,
         job: &Job,
     ) -> Result<()> {
         if self.status().running {
@@ -108,6 +125,7 @@ impl Game {
             &ready.java,
             &native_arguments,
             &runtime.layout.root,
+            profile,
             #[cfg(target_os = "macos")]
             &glfw,
         )?;

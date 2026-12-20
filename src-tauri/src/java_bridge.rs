@@ -3,12 +3,18 @@
 //! A private stdin pipe carries arguments, including credentials, without files or
 //! the Windows command-line length limit. The macOS game uses a first-thread
 //! native app helper, and other macOS Java commands use the stock launcher.
+use crate::game::GameProfile;
 use anyhow::Result;
 use std::path::Path;
 use tokio::{
     io::AsyncWriteExt,
     process::{Child, Command},
 };
+
+#[cfg(windows)]
+const GAME_PIPE: &str = "--auram-game-pipe";
+#[cfg(windows)]
+const PLAY_PIPE: &str = "--auram-play-pipe";
 
 pub fn command(java: &Path, arguments: &[String]) -> Result<(Command, Option<Vec<u8>>)> {
     #[cfg(windows)]
@@ -44,20 +50,24 @@ pub fn game_command(
     java: &Path,
     arguments: &[String],
     data: &Path,
+    profile: GameProfile,
     #[cfg(target_os = "macos")] glfw: &Path,
 ) -> Result<(Command, Option<Vec<u8>>)> {
     #[cfg(target_os = "macos")]
-    return crate::mac_game_helper::command(java, arguments, data, glfw);
+    return crate::mac_game_helper::command(java, arguments, data, glfw, profile);
     #[cfg(windows)]
     {
         let _ = data;
         let mut command = Command::new(helper(java)?);
-        command.arg("--auram-game-pipe");
+        command.arg(match profile {
+            GameProfile::Standard => GAME_PIPE,
+            GameProfile::Performance => PLAY_PIPE,
+        });
         Ok((command, Some(serde_json::to_vec(arguments)?)))
     }
     #[cfg(not(any(windows, target_os = "macos")))]
     {
-        let _ = data;
+        let _ = (data, profile);
         command(java, arguments)
     }
 }
@@ -96,7 +106,7 @@ pub fn entry() {
         let mode = std::env::args().nth(1).unwrap_or_default();
         if !matches!(
             mode.as_str(),
-            "--auram-game-pipe" | "--auram-java-pipe" | "--auram-java-cli"
+            GAME_PIPE | PLAY_PIPE | "--auram-java-pipe" | "--auram-java-cli"
         ) {
             return;
         }
@@ -106,8 +116,11 @@ pub fn entry() {
             } else {
                 serde_json::from_reader(std::io::stdin().lock())?
             };
-            if mode == "--auram-game-pipe" {
+            if matches!(mode.as_str(), GAME_PIPE | PLAY_PIPE) {
                 game_identity()?;
+            }
+            if mode == PLAY_PIPE {
+                request_game_performance();
             }
             launch(args)
         })();
@@ -118,6 +131,47 @@ pub fn entry() {
                 std::process::exit(1);
             }
         }
+    }
+}
+
+#[cfg(windows)]
+fn request_game_performance() {
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetPriorityClass, SetProcessInformation,
+        ABOVE_NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    };
+
+    let process = unsafe { GetCurrentProcess() };
+    if unsafe { SetPriorityClass(process, ABOVE_NORMAL_PRIORITY_CLASS) } == 0 {
+        eprintln!(
+            "[Auram] Above Normal priority unavailable: {}",
+            std::io::Error::last_os_error()
+        );
+    } else {
+        eprintln!("[Auram] Game performance: Above Normal priority enabled");
+    }
+
+    let policy = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: 0,
+    };
+    let applied = unsafe {
+        SetProcessInformation(
+            process,
+            ProcessPowerThrottling,
+            std::ptr::from_ref(&policy).cast(),
+            std::mem::size_of_val(&policy) as u32,
+        )
+    };
+    if applied == 0 {
+        eprintln!(
+            "[Auram] HighQoS unavailable: {}",
+            std::io::Error::last_os_error()
+        );
+    } else {
+        eprintln!("[Auram] Game performance: HighQoS enabled");
     }
 }
 
@@ -236,6 +290,49 @@ fn quote_windows(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::{game::GameProfile, storage::Settings};
+
+    #[test]
+    fn play_defaults_to_performance_and_respects_opt_out() {
+        let mut settings = Settings::default();
+        assert_eq!(GameProfile::for_play(&settings), GameProfile::Performance);
+        settings.game_performance = false;
+        assert_eq!(GameProfile::for_play(&settings), GameProfile::Standard);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_play_helper_advertises_game_mode() -> anyhow::Result<()> {
+        let data = tempfile::tempdir()?;
+        let root = data.path();
+        for (profile, bundle, enabled) in [
+            (GameProfile::Standard, "Auram.app", "false"),
+            (GameProfile::Performance, "AuramPlay.app", "true"),
+        ] {
+            let (command, _) = super::game_command(
+                &root.join("bin/java"),
+                &[],
+                root,
+                profile,
+                &root.join("libglfw.dylib"),
+            )?;
+            let executable = std::path::Path::new(command.as_std().get_program());
+            assert!(executable.ends_with(format!("{bundle}/Contents/MacOS/Auram")));
+            let plist = executable.ancestors().nth(2).unwrap().join("Info.plist");
+            let output = std::process::Command::new("/usr/bin/plutil")
+                .args(["-extract", "LSSupportsGameMode", "raw", "-o", "-"])
+                .arg(&plist)
+                .output()?;
+            assert!(output.status.success());
+            assert_eq!(String::from_utf8(output.stdout)?.trim(), enabled);
+            assert_eq!(
+                std::fs::read_to_string(plist)?.contains("public.app-category.games"),
+                profile == GameProfile::Performance
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn quotes_windows_arguments_including_trailing_backslashes() {
         assert_eq!(

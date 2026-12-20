@@ -29,10 +29,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../assets/icon.png");
     let target = std::env::var("CARGO_CFG_TARGET_OS").unwrap();
     if target == "macos" {
-        let app = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("Auram.app");
         let result = Command::new("/bin/sh")
             .arg("native/macos/build-helper.sh")
-            .arg(app)
+            .arg(std::env::var_os("OUT_DIR").unwrap())
             .status()
             .expect("Compile and sign the native Auram game helper");
         assert!(

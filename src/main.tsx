@@ -33,7 +33,7 @@ import './views.css';
 
 type Profile = {name:string;uuid:string;xuid:string};
 type AuthSettings = {microsoftClientId:string;browserLogin:boolean};
-type Settings = AuthSettings & {memory:MemoryPreferences;packVersion:PackVersion|null};
+type Settings = AuthSettings & {memory:MemoryPreferences;gamePerformance:boolean;packVersion:PackVersion|null};
 type Status = {build:string;pack:{name:string;sha:string}|null;account:Profile|null;accountError:string|null;settings:Settings;memory:AutomaticMemory;packUpdate:PackPreparation;busy:boolean;progress:JobProgress|null;game:{running:boolean;pid:number|null;lastExit:string|null};servers:ServerInstance[];localServers:LocalServerStatus[];dataPath:string;clientPath:string};
 type Operation = 'install'|'forceReinstall'|'repair'|'launch'|'signIn'|'signOut'|'buildServer';
 type ServerEulaPrompt = {id:string; command:'start'|'restart'; directory:string};
@@ -87,6 +87,7 @@ function App() {
   const packVersionTrigger=React.useRef<HTMLButtonElement>(null);
   const [progress,setProgress]=React.useState<JobProgress|null>(null);
   const [settings,setSettings]=React.useState<AuthSettings|null>(null);
+  const [savingPerformance,setSavingPerformance]=React.useState(false);
   const [challenge,setChallenge]=React.useState<{code:string;verificationUri:string;expiresAt:number}|null>(null);
   const [codeCopied,setCodeCopied]=React.useState(false);
   const [advanced,setAdvanced]=React.useState(false);
@@ -169,6 +170,11 @@ function App() {
   }
   async function action(name:string,args?:Record<string,unknown>) {try {await invoke(name,args);await refresh();return true;}catch(e){showError(String(e));return false;}}
   async function save() {if(settings&&await action('save_settings',{settings}))showNotice('Settings saved.');}
+  async function savePerformance(enabled:boolean) {
+    setSavingPerformance(true);
+    try {await action('save_game_performance',{enabled});}
+    finally {setSavingPerformance(false);}
+  }
   async function updateLauncher() {setUpdateStatus('Checking for launcher updates…');try {const message=await invoke<string>('update_launcher',{manual:true});setUpdateStatus(message);notify(message);}catch(e){setUpdateStatus(String(e));showError(String(e));}}
   const localServers=new Map(status?.localServers.map(server=>[server.id,server])??[]);
   const servers=status?.servers??[];
@@ -307,6 +313,14 @@ function App() {
             </section>
             <GameMemorySettings automaticMemory={memory??null} preferences={status?.settings.memory??null} disabled={busy}
               onSave={preferences=>action('save_memory_preferences',{preferences})}/>
+            <section className="settings-section" aria-labelledby="performance-title">
+              <div className="flex items-center justify-between gap-4">
+                <h2 id="performance-title"><label htmlFor="game-performance">Game performance mode</label></h2>
+                <Switch id="game-performance" checked={status?.settings.gamePerformance??true} disabled={!status||busy||savingPerformance}
+                  onCheckedChange={enabled=>void savePerformance(enabled)} aria-describedby="performance-note"/>
+              </div>
+              <p id="performance-note" className="text-sm text-muted-foreground">Request Game Mode in full screen on Mac or higher game priority on Windows. Applies the next time you press Play.</p>
+            </section>
             <DataLocationSettings disabled={busy||running} allowPickerWhileBusy={browseDuringStartup}
               onBusyChange={onLocationBusyChange} onError={showError} onNotice={showNotice}/>
             <section className="settings-section" aria-labelledby="diagnostics-title">

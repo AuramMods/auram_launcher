@@ -128,7 +128,16 @@ int main(int argc, char **argv) {
         add(java_args, NULL);
 
         if (!prepare_application()) return fail("the packaged application icon is missing");
+        id activity = nil;
+        if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"LSSupportsGameMode"] boolValue]) {
+            activity = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+                                                                    reason:@"Playing Auram"];
+            fprintf(stderr, "[Auram] Game performance: macOS decides Game Mode in fullscreen; App Nap activity %s\n",
+                    activity ? "started" : "unavailable");
+        }
         launch_java = launch;
-        return run_java(count, java_args->elements);
+        int result = run_java(count, java_args->elements);
+        if (activity) [NSProcessInfo.processInfo endActivity:activity];
+        return result;
     }
 }

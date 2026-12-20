@@ -1,7 +1,7 @@
 use crate::{
     auth::{Auth, Profile},
     download::Downloader,
-    game::{Game, GameStatus},
+    game::{Game, GameProfile, GameStatus},
     jobs::{Jobs, PhaseSpec, Progress},
     launch_options::MemoryPreferences,
     pack::{PackTag, Packs},
@@ -448,7 +448,14 @@ async fn run_operation(
                     .session(&settings.microsoft_client_id, job)
                     .await?;
                 core.game
-                    .launch(&core.runtime, &ready, &session, &settings, job)
+                    .launch(
+                        &core.runtime,
+                        &ready,
+                        &session,
+                        &settings,
+                        GameProfile::for_play(&settings),
+                        job,
+                    )
                     .await?;
             }
             Operation::SignIn => {
@@ -537,6 +544,12 @@ fn save_settings(settings: AuthSettings, backend: tauri::State<Backend>) -> Resu
         current.microsoft_client_id = settings.microsoft_client_id;
         current.browser_login = settings.browser_login;
     })
+}
+#[tauri::command]
+fn save_game_performance(enabled: bool, backend: tauri::State<Backend>) -> Result<(), String> {
+    backend
+        .core()?
+        .update_settings(|settings| settings.game_performance = enabled)
 }
 #[tauri::command]
 fn save_memory_preferences(
@@ -631,6 +644,7 @@ pub fn run() {
             copy_code_and_open,
             save_settings,
             save_memory_preferences,
+            save_game_performance,
             crate::desktop_location::get_data_location,
             crate::desktop_location::choose_data_directory,
             crate::desktop_location::change_data_location,

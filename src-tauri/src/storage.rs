@@ -358,6 +358,7 @@ pub struct Settings {
     pub schema: u32,
     pub pack_version: Option<crate::pack::PackTag>,
     pub memory: crate::launch_options::MemoryPreferences,
+    pub game_performance: bool,
     pub microsoft_client_id: String,
     pub browser_login: bool,
 }
@@ -367,6 +368,7 @@ impl Default for Settings {
             schema: 1,
             pack_version: None,
             memory: Default::default(),
+            game_performance: true,
             microsoft_client_id: "cf95d5d7-7830-4ad4-a70e-d54e50e80b40".into(),
             browser_login: false,
         }
@@ -541,6 +543,7 @@ mod tests {
                 "schema":1,"memoryMib":old_memory,"microsoftClientId":"existing-client","browserLogin":true
             })).unwrap();
             assert_eq!(settings.memory, Default::default());
+            assert!(settings.game_performance);
             assert_eq!(settings.microsoft_client_id, "existing-client");
             assert!(settings.browser_login);
             let persisted = serde_json::to_value(&settings).unwrap();
@@ -558,6 +561,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("settings.json");
         let settings = Settings {
+            game_performance: false,
             memory: crate::launch_options::MemoryPreferences {
                 automatic: false,
                 manual_heap_gib: Some(10),
@@ -568,6 +572,7 @@ mod tests {
         };
         write_json(&path, &settings).unwrap();
         let loaded: Settings = read_json(&path).unwrap();
+        assert!(!loaded.game_performance);
         assert_eq!(loaded.memory, settings.memory);
         assert_eq!(loaded.microsoft_client_id, settings.microsoft_client_id);
         assert!(loaded.browser_login);
