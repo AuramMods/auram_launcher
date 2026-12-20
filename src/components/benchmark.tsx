@@ -16,8 +16,8 @@ type Result = {
 };
 type History = {latest: Result | null; previous: Result | null};
 type Props = {
-  disabled: boolean; signedIn: boolean; progress: JobProgress | null;
-  onRunning: (value: boolean) => void; onSignIn: () => void;
+  disabled: boolean; progress: JobProgress | null;
+  onRunning: (value: boolean) => void;
 };
 
 function number(value: number | null) {
@@ -56,7 +56,7 @@ function Running({progress}: {progress: JobProgress | null}) {
   </div>;
 }
 
-export function Benchmark({disabled, signedIn, progress, onRunning, onSignIn}: Props) {
+export function Benchmark({disabled, progress, onRunning}: Props) {
   const trigger = React.useRef<HTMLButtonElement>(null);
   const [open, setOpen] = React.useState(false);
   const [state, setState] = React.useState<'opening'|'ready'|'running'|'stopping'|'failed'>('opening');
@@ -78,7 +78,6 @@ export function Benchmark({disabled, signedIn, progress, onRunning, onSignIn}: P
   }, [open]);
 
   async function start() {
-    if (!signedIn) { setOpen(false); onSignIn(); return; }
     setState('running'); setSaved(''); setError(''); onRunning(true);
     try {
       setHistory(await invoke<History>('run_benchmark', {agree:true}));
@@ -115,13 +114,13 @@ export function Benchmark({disabled, signedIn, progress, onRunning, onSignIn}: P
           {latest ? <Results result={latest} previous={previous}/> : <p>The first run may need extra downloads. Starting a private server, preparing terrain and warming up take additional time. Your saves and settings stay untouched.</p>}
           {latest && <p>Export saves a local QA ZIP with performance and hardware details, without logs, screenshots or account information. Nothing is uploaded.</p>}
           {saved && <p role="status" data-bench-saved>Saved {saved} in the results folder.</p>}
-          {signedIn && <p>Starting a run accepts the <a href="https://aka.ms/MinecraftEULA" onClick={event => {event.preventDefault(); void invoke('open_minecraft_eula').catch(reason => setError(String(reason)));}}>Minecraft EULA</a> for this temporary server.</p>}
+          <p>Starting a run accepts the <a href="https://aka.ms/MinecraftEULA" onClick={event => {event.preventDefault(); void invoke('open_minecraft_eula').catch(reason => setError(String(reason)));}}>Minecraft EULA</a> for this temporary server.</p>
         </>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
         <DialogFooter>
           {running ? <Button variant="outline" onClick={() => void stop()} disabled={state === 'stopping'}>{state === 'stopping' ? 'Stopping…' : 'Cancel benchmark'}</Button> : <>
             {latest && <><Button variant="ghost" onClick={() => void files(false)}><FolderOpen/>Open folder</Button><Button variant="outline" data-bench-export onClick={() => void files(true)}><Download/>Export QA</Button></>}
-            <Button data-bench-start disabled={disabled || state === 'opening'} onClick={() => void start()}>{!signedIn ? 'Sign in' : state === 'failed' ? 'Retry' : latest ? 'Run again' : 'Start benchmark'}</Button>
+            <Button data-bench-start disabled={disabled || state === 'opening'} onClick={() => void start()}>{state === 'failed' ? 'Retry' : latest ? 'Run again' : 'Start benchmark'}</Button>
           </>}
         </DialogFooter>
       </DialogContent>

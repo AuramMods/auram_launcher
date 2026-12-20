@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { JobProgressPanel } from '@/components/job-progress';
 import { Benchmark } from '@/components/benchmark';
 import { ForceReinstallDialog } from '@/components/force-reinstall-dialog';
-import { SidebarAccount } from '@/components/sidebar-account';
+import { SidebarAccount, type AccountChoice, type AccountSettings } from '@/components/sidebar-account';
 import { ServerInstances } from '@/components/server-instances';
 import { ServerConsole } from '@/components/server-console';
 import { GameLog } from '@/components/game-log';
@@ -33,7 +33,7 @@ import './views.css';
 
 type Profile = {name:string;uuid:string;xuid:string};
 type AuthSettings = {microsoftClientId:string;browserLogin:boolean};
-type Settings = AuthSettings & {memory:MemoryPreferences;gamePerformance:boolean;packVersion:PackVersion|null};
+type Settings = AuthSettings & AccountSettings & {memory:MemoryPreferences;gamePerformance:boolean;packVersion:PackVersion|null};
 type Status = {build:string;pack:{name:string;sha:string}|null;account:Profile|null;accountError:string|null;settings:Settings;memory:AutomaticMemory;packUpdate:PackPreparation;busy:boolean;progress:JobProgress|null;game:{running:boolean;pid:number|null;lastExit:string|null};servers:ServerInstance[];localServers:LocalServerStatus[];dataPath:string;clientPath:string};
 type Operation = 'install'|'forceReinstall'|'repair'|'launch'|'signIn'|'signOut'|'buildServer';
 type ServerEulaPrompt = {id:string; command:'start'|'restart'; directory:string};
@@ -169,6 +169,11 @@ function App() {
     }
   }
   async function action(name:string,args?:Record<string,unknown>) {try {await invoke(name,args);await refresh();return true;}catch(e){showError(String(e));return false;}}
+  async function selectAccount(choice:AccountChoice) {
+    setActive(true);
+    try {return await action('select_account',{choice});}
+    finally {setActive(false);}
+  }
   async function save() {if(settings&&await action('save_settings',{settings}))showNotice('Settings saved.');}
   async function savePerformance(enabled:boolean) {
     setSavingPerformance(true);
@@ -231,7 +236,7 @@ function App() {
   const playLabel = running ? 'Game running'
     : preparingPack ? 'Preparing Auram…'
     : packUpdateFailed ? (installed ? 'Retry pack update' : 'Retry startup')
-    : !installed ? 'Install Auram' : !status?.account ? 'Sign in to play' : 'Launch Auram';
+    : !installed ? 'Install Auram' : 'Launch Auram';
   const playStatus = running ? 'Minecraft is running'
     : preparingPack ? (installed ? 'Checking for pack updates' : 'Checking installation')
     : packUpdateFailed ? (installed ? 'Pack update failed' : 'Startup failed')
@@ -256,7 +261,7 @@ function App() {
       <div className="sidebar-bottom">
         <Button ref={reportTrigger} variant="ghost" size="sm" className="report-trigger" aria-haspopup="dialog"
           onClick={() => setReport('manual')}><MessageSquarePlus/>Report an issue</Button>
-        <SidebarAccount account={status?.account??null} disabled={busy||!status} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/></div>
+        {status && <SidebarAccount status={status} disabled={busy} onSelect={selectAccount} onSignIn={()=>void run('signIn')} onSignOut={()=>void run('signOut')}/>}</div>
     </aside>
     <div className={`workspace${consoleServer?' console-workspace':''}${busy?' is-working':''}`}>
       {running&&<GameLog key={status?.game.pid} visible={tab==='log'}/>}
@@ -272,12 +277,11 @@ function App() {
               <PackHeadline paused={running||benchmarking}/>
             </div>
             <div className="pack-footer">
-              <Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(!installed?'install':!status?.account?'signIn':'launch');}}>
+              <Button size="lg" className="play-button" disabled={busy||running||(!status&&!packUpdateFailed)} onClick={()=>{if(packUpdateFailed)void retryPackUpdate();else void run(installed?'launch':'install');}}>
                 {busy?<LoaderCircle className="motion-safe:animate-spin"/>:running?<Check/>:packUpdateFailed?<RefreshCw/>:!installed?<ArrowDownToLine/>:<Play fill="currentColor"/>}
                 {playLabel}{!busy&&!running&&!packUpdateFailed&&<ArrowRight className="play-arrow"/>}
               </Button>
-              <Benchmark disabled={busy||running||!status} signedIn={!!status?.account} progress={progress}
-                onRunning={setBenchmarking} onSignIn={()=>void run('signIn')}/>
+              <Benchmark disabled={busy||running||!status} progress={progress} onRunning={setBenchmarking}/>
               <div className="pack-state" role="status" data-error={packUpdateFailed||undefined}>
                 {status?.pack&&<strong>{status.pack.name}</strong>}<span>{playStatus}</span>
               </div>

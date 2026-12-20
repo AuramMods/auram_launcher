@@ -358,6 +358,7 @@ dependencies = [
  "keyring",
  "libc",
  "libloading 0.8.9",
+ "md5",
  "minisign-verify",
  "rand 0.9.5",
  "rayon",

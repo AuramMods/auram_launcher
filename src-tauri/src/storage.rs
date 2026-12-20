@@ -359,6 +359,8 @@ pub struct Settings {
     pub pack_version: Option<crate::pack::PackTag>,
     pub memory: crate::launch_options::MemoryPreferences,
     pub game_performance: bool,
+    pub offline_name: crate::auth::OfflineName,
+    pub use_offline: bool,
     pub microsoft_client_id: String,
     pub browser_login: bool,
 }
@@ -369,6 +371,8 @@ impl Default for Settings {
             pack_version: None,
             memory: Default::default(),
             game_performance: true,
+            offline_name: Default::default(),
+            use_offline: false,
             microsoft_client_id: "cf95d5d7-7830-4ad4-a70e-d54e50e80b40".into(),
             browser_login: false,
         }

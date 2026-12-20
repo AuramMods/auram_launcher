@@ -1,6 +1,6 @@
 use super::{Run, Runner};
 use crate::{
-    auth::Credentials,
+    auth::Session,
     java_bridge,
     jobs::Job,
     runtime::{self, Ready},
@@ -216,7 +216,7 @@ impl Trial<'_> {
     pub async fn start(
         &self,
         children: &mut Children,
-        session: Option<&Credentials>,
+        session: Option<&Session>,
         client_mib: u64,
         server_mib: u64,
         online: bool,
@@ -283,12 +283,8 @@ impl Trial<'_> {
             argfile,
             "nogui".into(),
         ];
-        if let Some(credentials) = session {
-            let profile = credentials
-                .profile
-                .as_ref()
-                .context("No benchmark player profile")?;
-            server_args.insert(1, format!("-Daurambench.player={}", profile.name));
+        if let Some(player) = session {
+            server_args.insert(1, format!("-Daurambench.player={}", player.profile.name));
         }
         if self.run.terrain.is_some() || self.run.author.is_some() {
             server_args.extend(["--universe".into(), out.to_string_lossy().into_owned()]);
@@ -339,16 +335,7 @@ impl Trial<'_> {
                 let session = session.context("Unexpected client request in headless mode")?;
                 let command = self.client(&game, session, client_mib, &control, port)?;
                 children
-                    .launch(
-                        "client",
-                        &game,
-                        out,
-                        command,
-                        vec![
-                            session.minecraft_token.clone(),
-                            session.refresh_token.clone(),
-                        ],
-                    )
+                    .launch("client", &game, out, command, session.secrets())
                     .await?;
                 started = true;
             }
@@ -391,7 +378,7 @@ impl Trial<'_> {
     fn client(
         &self,
         game: &Path,
-        session: &Credentials,
+        session: &Session,
         memory: u64,
         control: &str,
         port: u16,

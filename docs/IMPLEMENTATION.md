@@ -25,7 +25,7 @@ The Flutter/Dart implementation and bundled ZIP were replaced with Tauri 2, a Ru
 - A real Java 17 argument-file fixture exercises Unicode paths, spaces, quotes, backslashes and a 40,000-character JVM option on both build platforms. Windows uses the pinned Java runtime’s JLI in a UTF-8 manifested helper process, with launch arguments sent through a private pipe; this avoids Java 17’s ANSI conversion and the OS command-line size limit. macOS keeps the native first-thread Java entry point. Read-only archive links are copied without reopening them for write.
 - Windows and macOS CI passed for committed Build 23. The final code is checked by the same CI and release matrices; the release workflow records the exact source SHA.
 - A fresh server built from current pack tag 141 reached Minecraft's ready state on managed Java 17 through the generated run.sh and exited successfully after the console stop command.
-- Play installed version provides a launch path that does not check GitHub for pack updates while retaining normal authentication requirements.
+- Offline mode uses a name-based Minecraft UUID and no Microsoft credentials. Pack update availability is independent of the selected account.
 
 ## Distribution and interactive limits
 

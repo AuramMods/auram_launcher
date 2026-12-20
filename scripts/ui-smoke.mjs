@@ -32,7 +32,7 @@ try {
     }));
     const status = {
       build: '42', pack, account: { name: 'FixturePlayer', uuid: 'fixture', xuid: 'fixture' }, accountError: null,
-      settings: { microsoftClientId: 'fixture', browserLogin: false, gamePerformance: true, memory: { automatic: true, manualHeapGib: null }, packVersion: null },
+      settings: { microsoftClientId: 'fixture', browserLogin: false, offlineName: 'Player', useOffline: false, gamePerformance: true, memory: { automatic: true, manualHeapGib: null }, packVersion: null },
       memory: { systemMemoryMib: 32768, maximumMib: 9216, initialMib: 2048, profile: 'Low memory' },
       packUpdate: { state: 'ready', version: pack.name, message: null, detail: null },
       busy: false, progress: null, game: { running: false, pid: null, lastExit: null },
@@ -297,7 +297,8 @@ async function verifyBenchmark(browser, url, mockScript, status) {
     const errors = [];
     page.on('pageerror', error => errors.push(String(error)));
     page.setDefaultTimeout(8000);
-    await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(status)});` });
+    const initial = width < 640 ? { ...status, account: null } : status;
+    await page.addInitScript({ content: `${mockScript}\n(${installFixture})(${JSON.stringify(initial)});` });
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
     const button = name => page.getByRole('button', { name, exact: true });
     const dialog = page.getByRole('dialog');
@@ -387,21 +388,43 @@ async function verifyPlay(browser, url, mockScript, status, latestPack) {
   assert.match(backdrop.mask, /linear-gradient.*(?:transparent|rgba\(0, 0, 0, 0\)) 0px/);
   await sky.locator('canvas').waitFor({ state: 'detached' });
   assert(await page.getByRole('heading', { name: 'Auram', exact: true }).isVisible());
+  const offline = name => button(`Account menu for ${name} (offline)`);
+  const menu = name => page.getByRole('menuitem', { name, exact: true });
+  await offline('Player').locator('.offline-warning').waitFor();
   await capture('fresh');
   await install.click();
-  const signIn = button('Sign in to play');
-  await signIn.waitFor();
-  await signIn.click();
+  const launch = button('Launch Auram');
+  await launch.click();
+  await button('Live log').waitFor();
+  assert.equal(await operation('signIn'), 0);
+  await page.evaluate(() => Object.assign(window.auramFixture.status.game, { running: false, pid: null, lastExit: 'Offline test finished.' }));
+  await launch.waitFor();
+  await offline('Player').click();
+  await menu('Edit offline username').click();
+  const username = dialog.getByRole('textbox', { name: 'Username' });
+  await username.waitFor();
+  await page.waitForFunction(() => document.activeElement?.id === 'offline-name');
+  assert.equal(await username.inputValue(), 'Player');
+  await username.fill('bad name');
+  assert(await button('Save username').isDisabled());
+  await username.fill('Test_123');
+  await capture('offline-name');
+  await username.press('Enter');
+  await dialog.waitFor({ state: 'hidden' });
+  await offline('Test_123').click();
+  await menu('Sign in to Microsoft').click();
   await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
   await capture('device-code');
   await button('Copy Code').click();
   await button('Copy Code again').waitFor();
   await button('Cancel').click();
   await dialog.waitFor({ state: 'hidden' });
-  await signIn.click();
+  await offline('Test_123').click();
+  await menu('Sign in to Microsoft').click();
   await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
   await page.evaluate(() => window.auramFixture.finishSignIn());
-  const launch = button('Launch Auram');
+  await button('Account menu for FixturePlayer').waitFor();
+  assert.equal(await page.locator('.offline-warning').count(), 0);
   await launch.waitFor();
   const liveLog = button('Live log');
   assert.equal(await liveLog.count(), 0);
@@ -480,16 +503,34 @@ async function verifyPlay(browser, url, mockScript, status, latestPack) {
   assert.equal(await operation('forceReinstall'), 0);
   await button('Delete pack & reinstall').press('Enter');
   await dialog.waitFor({ state: 'hidden' });
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await button('Account menu for FixturePlayer').click();
+  await menu('Switch to offline mode').click();
+  assert.equal(await username.inputValue(), 'Test_123');
+  await username.fill('DiscardMe');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await button('Account menu for FixturePlayer').click();
+  await menu('Switch to offline mode').click();
+  assert.equal(await username.inputValue(), 'Test_123');
+  await username.fill('OtherTester');
+  await button('Use offline account').click();
+  await offline('OtherTester').click();
+  await menu('Switch to FixturePlayer').waitFor();
+  await page.screenshot({ path: resolve(output, '1100-offline-menu.png'), animations: 'disabled' });
+  await menu('Switch to FixturePlayer').click();
   await button('Account menu for FixturePlayer').click();
   await page.getByRole('menuitem', { name: 'Change account' }).click();
   await dialog.getByText('ABCD-EFGH', { exact: true }).waitFor();
   await page.evaluate(() => window.auramFixture.finishSignIn('AnotherFixture'));
   await button('Account menu for AnotherFixture').click();
   await page.getByRole('menuitem', { name: 'Sign out' }).click();
-  await signIn.waitFor();
+  await offline('OtherTester').waitFor();
   const calls = await page.evaluate(() => window.auramFixture.calls);
+  assert.deepEqual(calls.filter(({ cmd }) => cmd === 'select_account').map(({ args }) => args.choice),
+    [{ kind: 'offline', name: 'Test_123' }, { kind: 'offline', name: 'OtherTester' }, { kind: 'microsoft' }]);
   assert.deepEqual(calls.filter(({ cmd }) => cmd === 'run_operation').map(({ args }) => args.operation),
-    ['install', 'signIn', 'signIn', 'launch', 'install', 'forceReinstall', 'signIn', 'signOut']);
+    ['install', 'launch', 'signIn', 'signIn', 'launch', 'install', 'forceReinstall', 'signIn', 'signOut']);
   assert.deepEqual(calls.filter(({ cmd }) => cmd === 'switch_client_version').map(({ args }) => args.version), ['v2.7.0', null]);
   assert.deepEqual(calls.filter(({ cmd }) => ['retry_initialize', 'prepare_pack_update'].includes(cmd)), [
     { cmd: 'prepare_pack_update', args: { retry: false } }, { cmd: 'retry_initialize', args: {} }, { cmd: 'prepare_pack_update', args: { retry: true } },
@@ -1348,6 +1389,10 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
         status.packUpdate = { state: 'ready', version: status.pack.name, message: null, detail: null };
         return structuredClone(status.packUpdate);
       case 'copy_code_and_open': return null;
+      case 'select_account':
+        status.settings.useOffline = args.choice.kind === 'offline';
+        if (status.settings.useOffline) status.settings.offlineName = args.choice.name;
+        return null;
       case 'run_operation':
         switch (args.operation) {
           case 'install':
@@ -1361,6 +1406,7 @@ function installFixture(status, { latestPack, holdPreparation, requireServerEula
               if (error) reject(error);
               else {
                 status.account = { name, uuid: 'fixture', xuid: 'fixture' };
+                status.settings.useOffline = false;
                 resolve(null);
               }
             };

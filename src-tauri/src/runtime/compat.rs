@@ -246,7 +246,9 @@ mod tests {
                 },
                 ..Settings::default()
             };
-            let args = runtime.arguments(&ready, &session, &settings).unwrap();
+            let args = runtime
+                .arguments(&ready, &session.try_into().unwrap(), &settings)
+                .unwrap();
             // The test exercises both target policies on either host. PathBuf
             // still serializes using the host's directory separator.
             let classpath =

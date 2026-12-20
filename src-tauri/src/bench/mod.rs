@@ -15,7 +15,7 @@ mod stage;
 mod telemetry;
 
 use crate::{
-    auth::{Auth, Credentials},
+    auth::{Auth, Session, SessionAuth},
     jobs::Job,
     launch_options,
     runtime::{Runtime, Versions},
@@ -33,18 +33,17 @@ pub enum Account {
 }
 
 impl Account {
-    async fn session(self, auth: &Auth, settings: &Settings, job: &Job) -> Result<Credentials> {
+    async fn session(self, auth: &Auth, settings: &Settings, job: &Job) -> Result<Session> {
         match self {
-            Self::Launcher => auth.session(&settings.microsoft_client_id, job).await,
+            Self::Launcher => auth.session(settings, job).await,
             #[cfg(feature = "qa")]
-            Self::Fixture => Ok(Credentials {
-                minecraft_token: "qa-only-dummy-token".into(),
-                profile: Some(crate::auth::Profile {
+            Self::Fixture => Ok(Session {
+                auth: SessionAuth::Offline,
+                profile: crate::auth::Profile {
                     name: "AuramQA".into(),
                     uuid: "c7dad607797a4dd7b7f41d6d187aa2bc".into(),
                     xuid: "0".into(),
-                }),
-                ..Credentials::default()
+                },
             }),
         }
     }
@@ -155,7 +154,7 @@ impl Runner {
         } else {
             budget.saturating_sub(server).clamp(3072, 12288)
         };
-        let online = matches!(run.account, Account::Launcher);
+        let fixture = !matches!(run.account, Account::Launcher);
         if run.terrain.is_none() && run.author.is_none() {
             recipe::validate(&run.takes, run.headless)?;
             ensure!(
@@ -172,7 +171,7 @@ impl Runner {
         for index in 0..run.takes.len() {
             fs::create_dir(run.output.join(format!("take-{}", index + 1)))?;
         }
-        let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":!online,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed(),"author":run.author});
+        let plan = json!({"schema":2,"owner":std::process::id(),"durationMs":run.duration.as_millis(),"warmupMs":run.warmup.as_millis(),"clientMiB":client,"serverMiB":server,"systemMiB":total,"hidden":run.hidden,"fixture":fixture,"terrain":run.terrain,"takes":run.takes,"headless":run.headless,"seed":run.seed(),"author":run.author});
         let mut plan = plan;
         plan["profile"] = json!(run.diagnostics.profile);
         plan["screenshots"] = json!(run.diagnostics.screenshots);
@@ -184,6 +183,10 @@ impl Runner {
         } else {
             None
         };
+        let online = !fixture
+            && !session
+                .as_ref()
+                .is_some_and(|player| matches!(player.auth, SessionAuth::Offline));
         let temp = tempfile::Builder::new()
             .prefix("bench-")
             .tempdir_in(&self.runtime.layout.root)?;
@@ -277,7 +280,7 @@ impl Runner {
             scenes.push(result);
         }
         Ok(
-            json!({"schema":2,"status":"complete","scenes":scenes,"headless":run.headless,"hidden":run.hidden,"fixture":!online,"output":run.output,"diagnostics":run.diagnostics}),
+            json!({"schema":2,"status":"complete","scenes":scenes,"headless":run.headless,"hidden":run.hidden,"fixture":fixture,"output":run.output,"diagnostics":run.diagnostics}),
         )
     }
 }

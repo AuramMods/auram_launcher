@@ -90,7 +90,7 @@ async fn main() -> anyhow::Result<()> {
     game.launch(
         &runtime,
         &ready,
-        &credentials,
+        &credentials.try_into()?,
         &Settings::default(),
         GameProfile::Standard,
         &Job::default(),

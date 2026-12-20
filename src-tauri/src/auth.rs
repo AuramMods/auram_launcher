@@ -1,4 +1,4 @@
-use crate::jobs::Job;
+use crate::{jobs::Job, storage::Settings};
 use anyhow::{bail, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,10 @@ pub trait Vault: Send + Sync {
     fn save(&self, value: &Credentials) -> Result<()>;
     fn clear(&self) -> Result<()>;
 }
+mod session;
 mod vault;
+pub(crate) use session::SessionAuth;
+pub use session::{OfflineName, Session};
 pub use vault::NativeVault;
 #[derive(Clone)]
 pub struct Auth {
@@ -97,17 +100,20 @@ impl Auth {
         let _guard = self.gate.lock().await;
         self.vault.clear()
     }
-    pub async fn session(&self, client_id: &str, job: &Job) -> Result<Credentials> {
+    pub async fn session(&self, settings: &Settings, job: &Job) -> Result<Session> {
+        if settings.use_offline {
+            return Ok(Session::offline(&settings.offline_name));
+        }
         let _guard = self.gate.lock().await;
-        let mut stored = self
-            .vault
-            .load()?
-            .context("Sign in to your Microsoft account first")?;
+        let Some(mut stored) = self.vault.load()?.filter(|entry| entry.profile.is_some()) else {
+            return Ok(Session::offline(&settings.offline_name));
+        };
+        let client_id = settings.microsoft_client_id.as_str();
         if stored.client_id != client_id {
             bail!("Sign in again after changing the Microsoft application ID");
         }
-        if stored.expires_at > chrono::Utc::now().timestamp() + 90 && stored.profile.is_some() {
-            return Ok(stored);
+        if stored.expires_at > chrono::Utc::now().timestamp() + 90 {
+            return stored.try_into();
         }
         job.progress("auth", "Refreshing Microsoft session", 0, 0);
         let token = self
@@ -125,7 +131,9 @@ impl Auth {
             stored.refresh_token = refresh;
             self.vault.save(&stored)?;
         }
-        self.exchange(stored, &token.access_token, job).await
+        self.exchange(stored, &token.access_token, job)
+            .await?
+            .try_into()
     }
     pub fn device_challenge(&self) -> Result<DeviceChallenge> {
         let challenge = self
@@ -192,7 +200,6 @@ impl Auth {
                         .context("Microsoft did not issue a refresh token")?,
                     ..Default::default()
                 };
-                self.vault.save(&credentials)?;
                 return self
                     .exchange(credentials, &token.access_token, job)
                     .await?
@@ -262,7 +269,6 @@ impl Auth {
                 .context("Microsoft did not issue an offline refresh token")?,
             ..Default::default()
         };
-        self.vault.save(&credentials)?;
         self.exchange(credentials, &token.access_token, job)
             .await?
             .profile
@@ -476,6 +482,77 @@ mod tests {
             Ok(())
         }
     }
+    fn saved_account() -> Credentials {
+        Credentials {
+            client_id: Settings::default().microsoft_client_id,
+            profile: Some(Profile {
+                name: "OnlinePlayer".into(),
+                uuid: "online-uuid".into(),
+                xuid: "online-xuid".into(),
+            }),
+            minecraft_token: "private-access".into(),
+            refresh_token: "private-refresh".into(),
+            expires_at: chrono::Utc::now().timestamp() + 3600,
+        }
+    }
+    #[tokio::test]
+    async fn offline_selection_persists_without_replacing_microsoft_credentials() -> Result<()> {
+        let vault = Arc::new(MemoryVault::default());
+        let mut auth = Auth::new(reqwest::Client::new());
+        auth.vault = vault.clone();
+        let job = Job::default();
+        let mut settings: Settings = serde_json::from_str(r#"{"schema":1}"#)?;
+        let default = auth.session(&settings, &job).await?;
+        assert_eq!(default.profile.name, "Player");
+        assert_eq!(default.profile.uuid, "a01e3843e5213998958af459800e4d11");
+        assert!(default.secrets().is_empty());
+        assert!(vault.load()?.is_none());
+
+        vault.save(&saved_account())?;
+        assert_eq!(
+            auth.session(&settings, &job).await?.profile.name,
+            "OnlinePlayer"
+        );
+        settings.use_offline = true;
+        settings.offline_name = serde_json::from_str(r#"" Test_123 ""#)?;
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("settings.json");
+        crate::storage::write_json(&path, &settings)?;
+        let mut restored: Settings = crate::storage::read_json(&path)?;
+        let offline = auth.session(&restored, &job).await?;
+        assert_eq!(offline.profile.name, "Test_123");
+        assert_eq!(offline.profile.uuid, "ab30f0e03d1939439f17e3df1930663a");
+        assert!(offline.secrets().is_empty());
+        assert!(!std::fs::read_to_string(&path)?.contains("private-"));
+        restored.use_offline = false;
+        let online = auth.session(&restored, &job).await?;
+        assert_eq!(online.profile.uuid, "online-uuid");
+        assert_eq!(online.secrets(), ["private-access", "private-refresh"]);
+        auth.sign_out().await?;
+        assert_eq!(
+            auth.session(&restored, &job).await?.profile.uuid,
+            offline.profile.uuid
+        );
+        Ok(())
+    }
+    #[test]
+    fn offline_names_are_validated_at_input() {
+        for invalid in [
+            "",
+            "  ",
+            "ab",
+            "abcdefghijklmnopq",
+            "user name",
+            "--demo",
+            "AΔB",
+            "a/b",
+        ] {
+            assert!(OfflineName::try_from(invalid.to_owned()).is_err());
+        }
+        for valid in ["abc", "1234567890ABC_dE"] {
+            assert!(OfflineName::try_from(valid.to_owned()).is_ok());
+        }
+    }
     #[tokio::test]
     async fn refresh_is_serialized_rotated_and_retained_on_transient_failure() {
         use axum::{
@@ -503,7 +580,8 @@ mod tests {
             .save(&Credentials {
                 client_id: "client".into(),
                 refresh_token: "original".into(),
-                ..Default::default()
+                expires_at: 0,
+                ..saved_account()
             })
             .unwrap();
         let mut auth = Auth::new(reqwest::Client::new());
@@ -513,22 +591,34 @@ mod tests {
         auth.xsts_url = format!("{base}/xsts");
         auth.service_base = base;
         let job = Job::default();
-        let (one, two) = tokio::join!(auth.session("client", &job), auth.session("client", &job));
-        let profile = one.unwrap().profile.unwrap();
+        let settings = Settings {
+            microsoft_client_id: "client".into(),
+            ..Default::default()
+        };
+        let (one, two) = tokio::join!(auth.session(&settings, &job), auth.session(&settings, &job));
+        let profile = one.unwrap().profile;
         assert_eq!(profile.xuid, "xbox-id");
-        assert_eq!(two.unwrap().minecraft_token, "minecraft");
+        assert_eq!(two.unwrap().secrets(), ["minecraft", "rotated"]);
         assert_eq!(refreshes.load(Ordering::SeqCst), 1);
         assert_eq!(vault.load().unwrap().unwrap().refresh_token, "rotated");
         let mut expired = vault.load().unwrap().unwrap();
         expired.expires_at = 0;
         vault.save(&expired).unwrap();
-        auth.xbl_url = "http://127.0.0.1:1/unavailable".into();
-        assert!(auth.session("client", &job).await.is_err());
+        auth.xbl_url = format!("{}/unavailable", auth.service_base);
+        assert!(auth.session(&settings, &job).await.is_err());
         assert_eq!(vault.load().unwrap().unwrap().refresh_token, "rotated");
+        auth.device_url = format!("{}/device", auth.service_base);
+        assert!(auth
+            .sign_in_device("other-client", &job, |_| {})
+            .await
+            .is_err());
+        assert_eq!(refreshes.load(Ordering::SeqCst), 3);
+        let retained = vault.load().unwrap().unwrap();
+        assert_eq!(retained.client_id, "client");
+        assert_eq!(retained.profile.unwrap().uuid, "uuid");
         auth.sign_out().await.unwrap();
         assert!(vault.load().unwrap().is_none());
         auth.xbl_url = format!("{}/xbl", auth.service_base);
-        auth.device_url = format!("{}/device", auth.service_base);
         let displayed = std::sync::atomic::AtomicBool::new(false);
         let profile = auth
             .sign_in_device("client", &job, |challenge| {
@@ -565,14 +655,19 @@ mod tests {
             .save(&Credentials {
                 client_id: "client".into(),
                 refresh_token: "retained".into(),
-                ..Default::default()
+                expires_at: 0,
+                ..saved_account()
             })
             .unwrap();
         let mut auth = Auth::new(reqwest::Client::new());
         auth.vault = vault.clone();
         auth.token_url = format!("http://{address}/token");
+        let settings = Settings {
+            microsoft_client_id: "client".into(),
+            ..Default::default()
+        };
         let error = auth
-            .session("client", &Job::default())
+            .session(&settings, &Job::default())
             .await
             .err()
             .unwrap()

@@ -2,7 +2,7 @@
 
 ## Run it from the launcher
 
-Sign in, close the game, select **Benchmark** next to **Play**, read the Minecraft EULA link and choose **Start benchmark** if you agree. Keep the game in front. The launcher prepares private copies of the selected pack, starts a loopback dedicated server and joins it. Downloads, terrain setup, JEI, shader preparation, the initial minute of warm-up and scene rehearsals take extra time. The timer advances only during measurement.
+Close the game, select **Benchmark** next to **Play**, read the Minecraft EULA link and choose **Start benchmark** if you agree. Keep the game in front. The launcher prepares private copies of the selected pack, starts a loopback dedicated server and joins it with your selected account. For an offline player, only this temporary server runs without account verification. Downloads, terrain setup, JEI, shader preparation, the initial minute of warm-up and scene rehearsals take extra time. The timer advances only during measurement.
 
 `consumer` revision 1 measures 72 seconds of Overworld flight, 60 seconds around a working factory and 48 seconds of high-FOV turns and hand swings. Both processes close automatically. Cancel from the launcher. If a run fails, check the stage and error, address the cause and choose **Retry**. An incomplete attempt never replaces a completed result.
 
@@ -12,7 +12,7 @@ The runner uses the selected release, falling back to the installed release and 
 
 ## Agent quick start
 
-Build once in the launcher checkout. Use the executable in `src-tauri/target/release` on your PATH. No pack checkout is needed. Use a new output directory for each run. `--accept-eula` is the caller's agreement to the Minecraft server EULA. Client runs use the normal signed-in launcher account. `--data DIR` selects a separate launcher data root, not a path to a personal game instance.
+Build once in the launcher checkout. Use the executable in `src-tauri/target/release` on your PATH. No pack checkout is needed. Use a new output directory for each run. `--accept-eula` is the caller's agreement to the Minecraft server EULA. Client runs use the selected launcher account, including offline mode. `--data DIR` selects a separate launcher data root, not a path to a personal game instance.
 
 ```sh
 cargo build --release --manifest-path src-tauri/Cargo.toml --no-default-features --features bench-cli --bin auram

@@ -1,5 +1,5 @@
 use crate::{
-    auth::{Auth, Profile},
+    auth::{Auth, OfflineName, Profile},
     download::Downloader,
     game::{Game, GameProfile, GameStatus},
     jobs::{Jobs, PhaseSpec, Progress},
@@ -443,10 +443,7 @@ async fn run_operation(
                 let settings = core.settings();
                 job.phase("account", "Account", false);
                 job.progress("account", "Checking your Minecraft session", 0, 0);
-                let session = core
-                    .auth
-                    .session(&settings.microsoft_client_id, job)
-                    .await?;
+                let session = core.auth.session(&settings, job).await?;
                 core.game
                     .launch(
                         &core.runtime,
@@ -472,6 +469,10 @@ async fn run_operation(
                             let _ = challenge_app.emit("device-challenge", challenge);
                         })
                         .await?;
+                }
+                if settings.use_offline {
+                    core.write_settings(|current| current.use_offline = false)
+                        .map_err(anyhow::Error::msg)?;
                 }
             }
             Operation::SignOut => core.auth.sign_out().await?,
@@ -529,6 +530,24 @@ fn cancel_operation(backend: tauri::State<Backend>) -> Result<(), String> {
     backend.core()?.jobs.cancel();
     Ok(())
 }
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum AccountChoice {
+    Offline { name: OfflineName },
+    Microsoft,
+}
+
+#[tauri::command]
+fn select_account(choice: AccountChoice, backend: tauri::State<Backend>) -> Result<(), String> {
+    backend.core()?.update_settings(|settings| match choice {
+        AccountChoice::Offline { name } => {
+            settings.offline_name = name;
+            settings.use_offline = true;
+        }
+        AccountChoice::Microsoft => settings.use_offline = false,
+    })
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AuthSettings {
@@ -642,6 +661,7 @@ pub fn run() {
             run_operation,
             cancel_operation,
             copy_code_and_open,
+            select_account,
             save_settings,
             save_memory_preferences,
             save_game_performance,

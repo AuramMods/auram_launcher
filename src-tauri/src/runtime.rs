@@ -1,6 +1,6 @@
 use crate::local_work;
 use crate::{
-    auth::Credentials,
+    auth::{Session, SessionAuth},
     download::{Checksum, Download, Downloader},
     jobs::Job,
     storage::{self, Layout, Settings},
@@ -416,7 +416,7 @@ impl Runtime {
     pub fn arguments(
         &self,
         ready: &Ready,
-        session: &Credentials,
+        session: &Session,
         settings: &Settings,
     ) -> Result<Vec<String>> {
         self.arguments_for(
@@ -434,15 +434,20 @@ impl Runtime {
     pub(crate) fn arguments_for(
         &self,
         ready: &Ready,
-        session: &Credentials,
+        session: &Session,
         settings: &Settings,
         game_dir: &Path,
         natives: PathBuf,
     ) -> Result<Vec<String>> {
-        let profile = session
-            .profile
-            .as_ref()
-            .context("Minecraft account missing")?;
+        let profile = &session.profile;
+        let (user_type, token, client_id) = match &session.auth {
+            SessionAuth::Offline => ("legacy", "0", "0"),
+            SessionAuth::Microsoft {
+                client_id,
+                minecraft_token,
+                ..
+            } => ("msa", minecraft_token.as_str(), client_id.as_str()),
+        };
         let runtime = self.layout.runtime();
         let libraries = runtime.join("libraries");
         fs::create_dir_all(&natives)?;
@@ -489,15 +494,12 @@ impl Runtime {
         for (key, value) in [
             ("auth_player_name", profile.name.clone()),
             ("auth_uuid", profile.uuid.clone()),
-            ("auth_access_token", session.minecraft_token.clone()),
-            (
-                "auth_session",
-                format!("token:{}:{}", session.minecraft_token, profile.uuid),
-            ),
-            ("clientid", settings.microsoft_client_id.clone()),
+            ("auth_access_token", token.into()),
+            ("auth_session", format!("token:{token}:{}", profile.uuid)),
+            ("clientid", client_id.into()),
             ("auth_xuid", profile.xuid.clone()),
             ("xuid", profile.xuid.clone()),
-            ("user_type", "msa".into()),
+            ("user_type", user_type.into()),
             ("user_properties", "{}".into()),
             ("version_name", ready.versions.forge_id()),
             ("version_type", "release".into()),
@@ -1091,10 +1093,11 @@ mod tests {
                 minecraft: "1.20.1".into(),
                 forge: "47.4.10".into(),
             },
-            vanilla: json!({"libraries":[],"assetIndex":{"id":"5"},"arguments":{"jvm":["-cp","${classpath}"],"game":["--username","${auth_player_name}","--xuid","${auth_xuid}"]}}),
+            vanilla: json!({"libraries":[],"assetIndex":{"id":"5"},"arguments":{"jvm":["-cp","${classpath}"],"game":["--username","${auth_player_name}","--uuid","${auth_uuid}","--xuid","${auth_xuid}","--accessToken","${auth_access_token}","--userType","${user_type}","--clientId","${clientid}"]}}),
             forge: json!({"mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher","arguments":{"jvm":["-DignoreList=forge-,${version_name}.jar"]}}),
         };
-        let session = Credentials {
+        let session = crate::auth::Credentials {
+            client_id: "client-id".into(),
             minecraft_token: "fixture-only".into(),
             profile: Some(crate::auth::Profile {
                 name: "Player".into(),
@@ -1104,13 +1107,47 @@ mod tests {
             ..Default::default()
         };
         let args = runtime
-            .arguments(&ready, &session, &Settings::default())
+            .arguments(&ready, &session.try_into().unwrap(), &Settings::default())
             .unwrap();
         assert!(args.contains(&"-DignoreList=forge-,1.20.1-forge-47.4.10.jar,1.20.1.jar".into()));
-        assert_eq!(
-            args[args.iter().position(|arg| arg == "--xuid").unwrap() + 1],
-            "xbox-user-id"
-        );
+        assert!(args.ends_with(
+            &[
+                "--username",
+                "Player",
+                "--uuid",
+                "uuid",
+                "--xuid",
+                "xbox-user-id",
+                "--accessToken",
+                "fixture-only",
+                "--userType",
+                "msa",
+                "--clientId",
+                "client-id"
+            ]
+            .map(String::from)
+        ));
+        let offline = Session::offline(&Default::default());
+        let offline_args = runtime
+            .arguments(&ready, &offline, &Settings::default())
+            .unwrap();
+        assert!(offline_args.ends_with(
+            &[
+                "--username",
+                "Player",
+                "--uuid",
+                "a01e3843e5213998958af459800e4d11",
+                "--xuid",
+                "0",
+                "--accessToken",
+                "0",
+                "--userType",
+                "legacy",
+                "--clientId",
+                "0"
+            ]
+            .map(String::from)
+        ));
         assert!(args
             .iter()
             .any(|arg| arg.contains("World with spaces 世界")));

@@ -1,5 +1,5 @@
 use crate::{
-    auth::Credentials,
+    auth::Session,
     jobs::Job,
     runtime::{self, Ready, Runtime},
     storage::{self, Settings},
@@ -82,7 +82,7 @@ impl Game {
         &self,
         runtime: &Runtime,
         ready: &Ready,
-        session: &Credentials,
+        session: &Session,
         settings: &Settings,
         profile: GameProfile,
         job: &Job,
@@ -144,10 +144,7 @@ impl Game {
             .kill_on_drop(false);
         #[cfg(windows)]
         command.creation_flags(0x08000000);
-        let secrets = Arc::new(vec![
-            session.minecraft_token.clone(),
-            session.refresh_token.clone(),
-        ]);
+        let secrets = Arc::new(session.secrets());
         let log = GameLog::new(
             runtime.layout.game().join("logs/latest.log"),
             secrets.clone(),

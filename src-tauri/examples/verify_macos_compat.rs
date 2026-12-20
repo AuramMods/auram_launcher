@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
         }),
         ..Default::default()
     };
-    let args = runtime.arguments(&ready, &session, &Settings::default())?;
+    let args = runtime.arguments(&ready, &session.try_into()?, &Settings::default())?;
     let classpath = &args[args
         .iter()
         .position(|a| a == "-cp")
