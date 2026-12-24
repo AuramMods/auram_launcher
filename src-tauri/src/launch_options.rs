@@ -183,6 +183,9 @@ mod tests {
                 "-XX:+ParallelRefProcEnabled",
                 "-XX:+DisableExplicitGC",
                 "-XX:+AlwaysPreTouch",
+                // The pack compiles about 460 MiB of code. A full cache evicts hot methods and never recovers.
+                "-XX:ReservedCodeCacheSize=1g",
+                "-XX:NonNMethodCodeHeapSize=48m",
                 "-XX:InitiatingHeapOccupancyPercent=15",
                 "-Dfml.readTimeout=120",
                 "-Dfml.loginTimeout=120",
